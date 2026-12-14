@@ -12,6 +12,12 @@ New-Item -ItemType Directory -Path $root | Out-Null
 $trace = Join-Path $root 'logs/startup-trace.log'
 $env:WIN7POS_DATA_DIR = $root
 $env:WIN7POS_ADMIN_WEB_BASE_URL = 'http://127.0.0.1:9'
+foreach ($profile in Get-NetFirewallProfile -PolicyStore ActiveStore) {
+    if ($profile.Enabled -ne 'True') { Set-NetFirewallProfile -Profile $profile.Name -Enabled True }
+}
+if ((Get-Service MpsSvc).Status -ne 'Running' -or @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True').Count) {
+    throw 'The disposable runner cannot enforce the offline test.'
+}
 $rule = New-NetFirewallRule -DisplayName ('QA Win7POS offline ' + [Guid]::NewGuid()) -Program $exe -Direction Outbound -Action Block
 Add-Type -TypeDefinition @'
 using System;
@@ -44,6 +50,11 @@ public static class OwnedLoginWindow {
 }
 '@
 try {
+    $effective = Get-NetFirewallRule -Name $rule.Name -PolicyStore ActiveStore
+    if ($effective.Enabled -ne 'True' -or $effective.Action -ne 'Block' -or $effective.Direction -ne 'Outbound' -or
+        ($effective | Get-NetFirewallApplicationFilter).Program -ine $exe) {
+        throw 'The outbound block must apply to the installed executable.'
+    }
     foreach ($launch in 'freshData','repeatLaunch') {
         $previousLines = if (Test-Path -LiteralPath $trace) { @(Get-Content -LiteralPath $trace).Count } else { 0 }
         $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -62,7 +73,7 @@ try {
             if (-not [OwnedLoginWindow]::Close($process.Id,$dialog)) { throw 'The first-login dialog could not be closed.' }
             if (-not $process.WaitForExit(30000) -or $process.ExitCode -ne 0) { throw 'Normal exit after closing first login failed.' }
             if (-not (Test-Path -LiteralPath (Join-Path $root 'pos.db') -PathType Leaf)) { throw 'The synthetic POS database is missing.' }
-            [pscustomobject]@{launch=$launch;elapsedMs=[Math]::Round($clock.Elapsed.TotalMilliseconds,1);visibleModal=$true;databaseReady=$true;exit=$process.ExitCode}
+            [pscustomobject]@{launch=$launch;elapsedMs=[Math]::Round($clock.Elapsed.TotalMilliseconds,1);visibleModal=$true;databaseReady=$true;outboundBlockVerified=$true;exit=$process.ExitCode}
         } finally {
             if (-not $process.HasExited) { $process.Kill(); $null=$process.WaitForExit(10000) }
             $process.Dispose()
