@@ -24,14 +24,18 @@ namespace Win7POS.Wpf.Pos
     {
         internal SalesReportSnapshotCoordinator ReportSnapshotCoordinator => SalesReportSnapshotCoordinator.ForDatabase(_factory.DbPath);
 
-        public async Task<SalesReportContext> OpenAvailableAnalyticalReportAsync(DateTime fromInclusive,DateTime toExclusive,
-            SalesReportOrigins origins,bool canViewAllOperators,int? operatorId,CancellationToken cancellationToken)
+        public Task<SalesReportContext> OpenAvailableAnalyticalReportAsync(DateTime fromInclusive, DateTime toExclusive,
+            SalesReportOrigins origins, bool canViewAllOperators, int? operatorId, CancellationToken cancellationToken)
+            => OpenAvailableAnalyticalReportAsync(fromInclusive, toExclusive, origins, canViewAllOperators, operatorId, null, cancellationToken);
+
+        public async Task<SalesReportContext> OpenAvailableAnalyticalReportAsync(DateTime fromInclusive, DateTime toExclusive,
+            SalesReportOrigins origins, bool canViewAllOperators, int? operatorId, string referenceSearch, CancellationToken cancellationToken)
         {
-            var context=await OpenAnalyticalReportAsync(fromInclusive,toExclusive,origins,canViewAllOperators,operatorId,null,cancellationToken).ConfigureAwait(false);
+            var context = await OpenAnalyticalReportAsync(fromInclusive, toExclusive, origins, canViewAllOperators, operatorId, referenceSearch, cancellationToken).ConfigureAwait(false);
             if(origins!=SalesReportOrigins.All||context.Snapshot.Coverage.Status!=SalesReportCoverageStatus.PolicyRequired)return context;
             // A missing native conversion rule cannot hide already qualified card history.
             // The effective filter and token remain historical-only, including exports.
-            var available=await OpenAnalyticalReportAsync(fromInclusive,toExclusive,SalesReportOrigins.Historical,canViewAllOperators,operatorId,null,cancellationToken).ConfigureAwait(false);
+            var available = await OpenAnalyticalReportAsync(fromInclusive, toExclusive, SalesReportOrigins.Historical, canViewAllOperators, operatorId, referenceSearch, cancellationToken).ConfigureAwait(false);
             return new SalesReportContext(available.Filter,available.NativeTimePolicy,available.Snapshot,available.Query,available.Coordinator,true);
         }
 

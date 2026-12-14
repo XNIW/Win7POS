@@ -75,7 +75,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         "qualified_modern_preview_uses_server_evidence","new_file_invalidates_qualified_plan",
                         "out_of_scope_file_cannot_borrow_proof","revoked_provider_proof_cannot_prepare",
                         "already_imported_file_has_no_second_write","undone_file_is_not_reported_as_already_registered","empty_calendar_is_not_loaded_data",
-                        "available_history_survives_missing_native_policy","unobserved_days_are_not_zero_rows"};
+                        "available_history_survives_missing_native_policy","unobserved_days_are_not_zero_rows",
+                        "register_composes_history_without_origin_controls","register_reference_filter_survives_fallback","register_operator_filter_survives_fallback"};
                     probe.Check("required_paths_executed",required.All(probe._observations.Contains));
                     TypedQaDiagnosticWriter.CompleteScenario(probe._failedCases==0);
                     return (probe._failedCases==0?"PASS":"FAIL")+" "+scenario+" checks="+probe._checks.ToString(CultureInfo.InvariantCulture);
@@ -452,6 +453,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         Check("unobserved_days_are_not_zero_rows",report.ReportCoverageText.Contains(PosLocalization.F("historyReport.observedDays",1,2))&&report.HistoryToolbarSummary.Contains("1 days with recorded movements"));
                         Check("unknown_native_receipts_and_cash_are_not_zero",report.NativeReceiptCountText==PosLocalization.T("historyReport.notAvailable")&&report.CashAmountDisplay==PosLocalization.T("historyReport.notAvailable")&&report.HistoryRows[0].CashDisplay==PosLocalization.T("historyReport.notAvailable"));
                         Capture("guided-report-observed-days-synthetic",view);
+                        await CheckRegisterCoverageAsync(owner, service, f.Operator);
                         var from=report.HistoryFromText;var to=report.HistoryToText;
                         using(var model=new HistoricalSalesImportViewModel(service,f.Operator))
                         {
@@ -463,6 +465,46 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 }
             }
         }
+
+        private async Task CheckRegisterCoverageAsync(Window owner, PosWorkflowService service, OperatorSession session)
+        {
+            var register = new SalesRegisterViewModel(service, false, new PermissionService(session),
+                operators: new[] { (session.CurrentUser.Id, "QA") }, operatorSession: session)
+            {
+                RangeFrom = new DateTime(2000, 1, 1),
+                RangeTo = new DateTime(2000, 1, 3),
+                CodeSearch = "000123",
+                Filter = SalesRegisterFilter.Periodo
+            };
+            var dialog = new SalesRegisterDialog(register) { Owner = owner };
+            try
+            {
+                dialog.Show();
+                await PumpAsync();
+                await UntilAsync(() => !register.IsBusy);
+                var row = register.SalesList.Single();
+                Check("register_composes_history_without_origin_controls", register.RegisterNumbersVisible && row.IsHistorical &&
+                    !row.CanRefundNative && row.SaleCode == "000123" && row.Total == 1000 &&
+                    register.RegisterCoverageText.Contains(PosLocalization.T("historyReport.nativeUnavailable")) &&
+                    register.Status.Contains(PosLocalization.T("historyReport.notAvailable")) &&
+                    !Descendants<ComboBox>(dialog).Any(c => BindingPath(c, ComboBox.SelectedIndexProperty) == "RegisterOriginIndex") &&
+                    !Descendants<TextBlock>(dialog).Any(t => BindingPath(t, TextBlock.TextProperty) == "OriginText"));
+
+                SetText(dialog, "CodeSearch", "no-such-reference");
+                await InvokeAsync(dialog, register.LoadCommand, () => !register.IsBusy);
+                Check("register_reference_filter_survives_fallback", register.RegisterNumbersVisible && register.SalesList.Count == 0);
+
+                SetText(dialog, "CodeSearch", "000123");
+                var operators = Descendants<ComboBox>(dialog).Single(c => BindingPath(c, ComboBox.SelectedItemProperty) == "SelectedOperator");
+                operators.SelectedIndex = 1;
+                await PumpAsync();
+                await UntilAsync(() => !register.IsBusy);
+                Check("register_operator_filter_survives_fallback", register.SelectedOperator.Id == session.CurrentUser.Id &&
+                    register.RegisterNumbersVisible && register.SalesList.Count == 0);
+            }
+            finally { dialog.Close(); }
+        }
+
         private async Task WebWriterHttpControlsAsync()
         {
             using(var f=await HistoricalSalesFoundationRunner.Fixture.CreatePersistentAsync(_data))
