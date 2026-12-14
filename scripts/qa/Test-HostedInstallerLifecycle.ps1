@@ -46,6 +46,7 @@ function Remove-TestInstallation([string]$Stage) {
 if ((Digest $setup) -cne $receipt.setupSha256) { throw 'Installer digest mismatch.' }
 Run-Setup $setup clean-install
 Check-Installation $candidateFiles $receipt.buildVersion
+$startup = & (Join-Path $PSScriptRoot 'Measure-HostedFirstLogin.ps1') -Executable (Join-Path $installation 'Win7POS.Wpf.exe')
 Remove-TestInstallation clean-uninstall
 Run-Setup $priorSetup baseline-install
 Check-Installation $priorFiles '1.0.0-dev.c4015dd1d7de'
@@ -83,6 +84,7 @@ $result = [ordered]@{
     commit=$receipt.commitSha; releaseRun=$receipt.runId; version=$receipt.buildVersion; setupSha256=$receipt.setupSha256
     previousSource='c4015dd1d7deac74c38bcb4532532ea511ba1880'; previousRebuiltSetupSha256=Digest $priorSetup
     cleanInstall='PASS'; upgrade='PASS'; uninstall='PASS'; sqliteAndSettingsPreserved='PASS'
+    installedOfflineStartup=$startup
 }
 $json = $result | ConvertTo-Json
 Write-Output $json
