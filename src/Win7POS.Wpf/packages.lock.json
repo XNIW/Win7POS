@@ -176,8 +176,11 @@
       },
       "System.IO.Packaging": {
         "type": "Transitive",
-        "resolved": "10.0.12",
-        "contentHash": "Bsop0fosps100BOj1s9uIM3XaUpoLok5s0LTuEeKXvKse1XvpYvnzeC/7AZXCs3MkFurRkLe9k9XwKNZz2retw=="
+        "resolved": "11.0.0",
+        "contentHash": "OGuoYphprhaXgQgzsCgLVpTn8STkTxFmf1Rv/2zkMMFsz1AsB4pYdUgDS2xAsByA2w3rsOphnaR12xJE3pUWeg==",
+        "dependencies": {
+          "System.Memory": "4.6.3"
+        }
       },
       "System.Memory": {
         "type": "Transitive",
@@ -201,8 +204,8 @@
       },
       "System.Text.Encoding.CodePages": {
         "type": "Transitive",
-        "resolved": "10.0.12",
-        "contentHash": "rt1G/LdKC6oc3xPyQhMn5vRTp9iTTt1BS9Dx/67TpW9KWgFJ39lyEz0y4CbDksx7iTZEfgG61UsQMoGEXEpF4A==",
+        "resolved": "11.0.0",
+        "contentHash": "awY96r6mK0XalK9GakPsQnh81A3sEoieD42x2VxH2gK9qdE3VYXU3bRuwPOIdqCFJpJdagUJouYapQfTykHTQA==",
         "dependencies": {
           "System.Memory": "4.6.3",
           "System.Runtime.CompilerServices.Unsafe": "6.1.2",
@@ -239,8 +242,8 @@
           "ExcelDataReader.DataSet": "[3.9.0, )",
           "Microsoft.Data.Sqlite": "[10.0.12, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
-          "System.IO.Packaging": "[10.0.12, )",
-          "System.Text.Encoding.CodePages": "[10.0.12, )",
+          "System.IO.Packaging": "[11.0.0, )",
+          "System.Text.Encoding.CodePages": "[11.0.0, )",
           "Win7POS.Core": "[1.0.0-dev.local, )"
         }
       }
