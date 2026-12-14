@@ -174,6 +174,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
         private string failureStage;
         private string failureType;
         private Dictionary<string, object> evidence;
+        private const string CodePagesAssemblyVersion = "11.0.0.0";
         private static readonly string[] ExpectedForwardedTypes =
         {
             "System.Runtime.CompilerServices.TupleElementNamesAttribute",
@@ -287,7 +288,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         "The expected named type resolution set is different from the reviewed facade.");
 
                 phase = "consumer_load_codepages";
-                Assembly codePages = LoadConsumer(payload, "System.Text.Encoding.CodePages", "10.0.0.12", "b03f5f7f11d50a3a");
+                Assembly codePages = LoadConsumer(payload, "System.Text.Encoding.CodePages", CodePagesAssemblyVersion, "b03f5f7f11d50a3a");
                 phase = "consumer_load_excel";
                 Assembly excel = LoadConsumer(payload, "ExcelDataReader", "3.9.0.0", "93517dbe6a4012fa");
                 phase = "consumer_load_dataset";
@@ -465,7 +466,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 string name = assembly.GetName().Name;
                 if (!IsTracked(name)) continue;
                 string version = name == "System.ValueTuple" ? "4.0.5.0" :
-                    name == "System.Text.Encoding.CodePages" ? "10.0.0.12" : "3.9.0.0";
+                    name == "System.Text.Encoding.CodePages" ? CodePagesAssemblyVersion : "3.9.0.0";
                 string token = name == "System.ValueTuple" ? "cc7b13ffcd2ddd51" :
                     name == "System.Text.Encoding.CodePages" ? "b03f5f7f11d50a3a" : "93517dbe6a4012fa";
                 RequirePayloadAssembly(assembly, payload, name, version, token);
