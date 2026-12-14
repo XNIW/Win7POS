@@ -23,7 +23,6 @@ namespace Win7POS.Wpf.UiSmokeHarness
             OperatorSessionHolder.Current = fixture.Operator;
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             using var pos = new PosViewModel(workflow, permissionService: new PermissionService(fixture.Operator), operatorSession: fixture.Operator);
-            using var report = pos.CreateDailyReportViewModel();
             void Checkpoint(string phase) => File.AppendAllText(Path.Combine(fixture.Root,"cart-maintenance-checkpoint.private.txt"),phase+Environment.NewLine);
             Checkpoint("started");
             var focusRequests = 0;
@@ -36,6 +35,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             var blocked = false;
             var cancelled = false;
             var modalResult = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var report = pos.CreateDailyReportViewModel();
             try
             {
                 await workflow.AddManualPriceAsync(1234);
@@ -127,6 +127,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             }
             finally
             {
+                report.Dispose();
                 File.WriteAllText(Path.Combine(fixture.Root, "cart-maintenance-probe.private.txt"),
                     "initialization=" + pos.InitializationTask.Status + ";busy=" + pos.IsBusy + ";cartLines=" + pos.CartItems.Count +
                     ";entered=" + entered + ";blocked=" + blocked + ";cancelled=" + cancelled + ";status=" + pos.StatusMessage);
@@ -137,7 +138,12 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 // StartInitialize started only this fixture's automation instance. Drain
                 // it before disposing so the authority cannot outlive an owned reader.
                 using (var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
-                using (await workflow.BackupAutomation.EnterMaintenanceAsync(cleanup.Token)) workflow.BackupAutomation.Dispose();
+                {
+                    // Closing the report cancels a refresh already reading SQLite. Its
+                    // finally clears IsBusy after the owned connection has been released.
+                    await UntilAsync(() => !report.IsBusy, cleanup.Token);
+                    using (await workflow.BackupAutomation.EnterMaintenanceAsync(cleanup.Token)) workflow.BackupAutomation.Dispose();
+                }
             }
         }
 
