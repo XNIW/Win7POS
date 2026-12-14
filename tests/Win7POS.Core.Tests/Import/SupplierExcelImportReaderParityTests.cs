@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using ClosedXML.Excel;
@@ -558,24 +559,28 @@ public sealed class SupplierExcelImportReaderParityTests
     }
 
     [TestMethod]
-    public void ReadFirstWorksheet_ClosedXmlIncompatibleXlsx_UsesExcelDataReaderPath()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ReadFirstWorksheet_MixedCaseXlsx_ReadsCellsWithOrWithoutPackageManifest(bool removeManifest)
     {
         var path = TempPath(".xlsx");
         try
         {
             File.WriteAllBytes(path, Convert.FromBase64String(ClosedXmlFallbackXlsxBase64));
 
-            Exception? closedXmlFailure = null;
-            try
+            if (removeManifest)
             {
-                using var workbook = new XLWorkbook(path);
-            }
-            catch (Exception ex)
-            {
-                closedXmlFailure = ex;
+                // Keep the upstream mixed-case document as one case. A missing OPC manifest
+                // makes the second case unreadable to ClosedXML while preserving the cell data.
+                using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
+                    archive.GetEntry("[Content_Types].xml")!.Delete();
+
+                Assert.Throws<Exception>(() =>
+                {
+                    using var workbook = new XLWorkbook(path);
+                });
             }
 
-            Assert.IsNotNull(closedXmlFailure, "Fixture no longer proves ExcelDataReader compatibility beyond ClosedXML.");
             var table = SupplierExcelImportReader.ReadFirstWorksheet(path);
 
             Assert.AreEqual("Sheet1", table.SheetName);
