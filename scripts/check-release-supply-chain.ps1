@@ -181,7 +181,7 @@ foreach ($required in @(
         @{ Label = "Security workflow records development checksums/provenance"; Pattern = 'StageName\s+development-unsigned[\s\S]*test-protected-release-artifacts\.ps1' },
         @{ Label = "Security workflow executes signing negative fixtures"; Pattern = 'test-release-signing-negative\.ps1' },
         @{ Label = "Security workflow uses one exact PR-head or event ref for version, repro and provenance"; Pattern = 'WIN7POS_EXACT_REF:\s*\$\{\{[\s\S]*refs/heads/\{0\}[\s\S]*resolve-release-version\.ps1[^\r\n]*-Ref\s+\$env:WIN7POS_EXACT_REF[\s\S]*test-unsigned-payload-reproducibility\.ps1[^\r\n]*-Ref\s+\$env:WIN7POS_EXACT_REF[\s\S]*-RepositoryRef\s+\$env:WIN7POS_EXACT_REF' },
-        @{ Label = "CodeQL uses the reviewed full-SHA v4.38.3 action"; Pattern = 'github/codeql-action/(?:init|analyze)@24c54180a607b1449ed407dd24f251e4e9147c8d\s+#\s+v4\.38\.3' },
+        @{ Label = "CodeQL uses the reviewed full-SHA v4.39.3 action"; Pattern = 'github/codeql-action/(?:init|analyze)@33d7b85da1a04171e211befe2c739303b9a4c066\s+#\s+v4\.39\.3' },
         @{ Label = "CodeQL evidence is attributed to the exact PR head"; Pattern = 'refs/pull/\{0\}/head[\s\S]*sha:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\|\|' },
         @{ Label = "CodeQL output is checked fail closed"; Pattern = 'check-codeql-sarif\.ps1' }
     )) {
