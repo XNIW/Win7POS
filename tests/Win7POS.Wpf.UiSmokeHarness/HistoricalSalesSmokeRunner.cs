@@ -151,6 +151,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     try
                     {
                         dialog.Show();
+                        while (model.IsBusy || !model.ImportReadAuthorityCurrent || string.IsNullOrEmpty(model.PublicationStatus))
+                        { deadline.Token.ThrowIfCancellationRequested(); await Dispatcher.Yield(DispatcherPriority.Background); }
                         await model.AnalyzeFilesForTestingAsync(SourceFiles());
                         // Reuse one real dialog/analysis: reject a stale review,
                         // then re-review and commit once with reentry denied.
@@ -352,7 +354,9 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 var noOverwrite = false; try { await ExportAsync(f, workflow, context, destination, false, false); } catch (IOException) { noOverwrite = true; }
                 var original = File.ReadAllBytes(destination);
                 var tampered = await ExportAsync(f, workflow, context, destination, false, false, true, true);
-                test.Check("export_publication_outcome", published.Outcome == SalesReportPublicationOutcome.Published && published.Token.Equals(context.Snapshot.Token) && noOverwrite && tampered.Outcome == SalesReportPublicationOutcome.FailedBeforePublication && tampered.ErrorCode == "report_publication_content_changed" && original.SequenceEqual(File.ReadAllBytes(destination)));
+                var deliveredCsv = File.ReadAllText(destination);
+                test.Check("export_publication_outcome", published.Outcome == SalesReportPublicationOutcome.Published && published.Token.Equals(context.Snapshot.Token) && noOverwrite && tampered.Outcome == SalesReportPublicationOutcome.FailedBeforePublication && tampered.ErrorCode == "report_publication_content_changed" && original.SequenceEqual(File.ReadAllBytes(destination)) &&
+                    deliveredCsv.StartsWith(SalesReportCsvSerializer.OperatorHeader + Environment.NewLine, StringComparison.Ordinal) && deliveredCsv.Contains("9000") && !deliveredCsv.Contains("source_sheet"));
                 await f.ApplyAsync(await f.PlanAsync(id: "invalidates-report"));
                 var stale = false; try { await context.Query.ValidateAsync(context.Snapshot.Token, context.Filter, context.NativeTimePolicy, CancellationToken.None); } catch (ReportSnapshotStaleException) { stale = true; }
                 test.Check("snapshot_invalidation", stale);
@@ -411,6 +415,10 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 using (var import = new HistoricalSalesImportViewModel(service, f.Operator))
                 {
                     report.DateText = "2000-01-02"; report.ReportOriginIndex = 2; await report.ReloadAnalyticalAsync();
+                    var initialRead = System.Diagnostics.Stopwatch.StartNew();
+                    while (initialRead.ElapsedMilliseconds < 3000 && (import.IsBusy || !import.ImportReadAuthorityCurrent || string.IsNullOrEmpty(import.PublicationStatus)))
+                        await Task.Delay(10);
+                    if (import.IsBusy || !import.ImportReadAuthorityCurrent || string.IsNullOrEmpty(import.PublicationStatus)) return false;
                     var source = WriteModern(f.Root, "expiry-analysis", new[] { HistoricalSalesFixtureWriter.ModernRow("expiry-input", 1000) });
                     await import.AnalyzeFilesForTestingAsync(new[] { source });
                     var loaded = report.ReportNumbersVisible && report.NetAmount == 1000 && import.ImportReadAuthorityCurrent && !string.IsNullOrEmpty(import.Summary);
@@ -720,6 +728,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         try
                         {
                             await PumpAsync(); deadline.Token.ThrowIfCancellationRequested();
+                            while (model.IsBusy || !model.ImportReadAuthorityCurrent || string.IsNullOrEmpty(model.PublicationStatus))
+                            { deadline.Token.ThrowIfCancellationRequested(); await Dispatcher.Yield(DispatcherPriority.Background); }
                             var select=Descendants<Button>(dialog).Single(button=>ReferenceEquals(button.Command,model.SelectCommand));
                             var analyze=Descendants<Button>(dialog).Single(button=>ReferenceEquals(button.Command,model.AnalyzeCommand));
                             var selections=0;model.SelectFilesForTesting=_=>{selections++;return SourceFiles();};

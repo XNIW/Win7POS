@@ -158,8 +158,12 @@ le componenti mancanti.
 
 Lista, dettaglio, aggregati e CSV si riferiscono allo stesso snapshot. Se cambia
 il database, lo shop o l'autorizzazione, aggiornare il report. Il CSV contiene un
-record di copertura separato dai movimenti; importare le colonne identificative
-come testo in Excel per preservare zeri iniziali e identificativi lunghi.
+record di copertura separato dai movimenti. Il CSV della cassa usa lo schema
+`win7pos-sales-summary-v1` con data commerciale, tipo di movimento, importi,
+operatore e riferimento. I campi riepilogativi degli scontrini rimangono vuoti
+se questa componente è indisponibile. Importare i riferimenti come testo in Excel
+per preservare zeri iniziali e identificativi lunghi. Origine tecnica, chiavi
+interne e dati di provenienza del lotto rimangono nel contratto di riconciliazione.
 L'esportazione protegge i campi testuali da formule e conserva i numeri firmati.
 La sostituzione di un file esistente richiede consenso esplicito sul percorso.
 

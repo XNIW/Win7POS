@@ -1,5 +1,20 @@
 # Win7POS post-merge completion ledger
 
+## Recovery checkpoint — 14 dicembre 2026
+
+Il riferimento remoto iniziale è `c00e0481b086c4adce23fe289f0dde83f177a506`. Il checkout ASUS è stato aggiornato di 109 commit tramite fast-forward dopo il backup locale dei due file untracked. Inventariati 162 branch locali, 124 remoti, 99 worktree, sei cloni indipendenti e uno stash. Le 147 PR iniziali comprendevano 131 merge, 12 chiusure senza merge e quattro PR aperte. Gli originali dei lavori locali con contenuto storico rimangono recuperabili.
+
+| Attività | Evidenza datata | Stato del candidato |
+| --- | --- | --- |
+| Supply chain | La schedulata 48098836998 rilevava 14 occorrenze deprecate in due progetti di test. Le PR 143/144 lasciavano lock dei consumer incoerenti. | La PR 148 comprende le versioni proposte, i lock e il pin CodeQL della PR 134. Restore locked, 49 licenze su otto lock e 20 vettori negativi superati su ASUS. |
+| Apertura importazione | La PR 146 legge lo stato all'apertura con i controlli di autorizzazione e di durata della vista esistenti. | Commit 5d10520 incluso nel candidato composto. Il 14 dicembre Integrated12 del pacchetto 5d si è interrotto per perdita del primo piano a 348,632 s. Il risultato parziale resta FAIL; Final60 su 5d non eseguito. |
+| Registro e riepilogo | Gli operatori vedevano le sorgenti tecniche, anche nell'export. Con policy oraria assente il registro poteva perdere i movimenti carta già disponibili. | e35d7cf e c6e7d97 compongono i dati visibili, mantengono lo scope e preservano il contratto diagnostico. Sul candidato composto 6f590f6 la build harness net48/x86 e HISTORY_IMPORT_GUIDED_UX sono PASS. |
+| Riconciliazione giugno | Ricontrollati i sette hash degli originali contro il confronto OOXML precedente. Giugno corrisponde a 4.954 movimenti in sorgente, ledger e proiezione. Sono osservate le date 1–23. | Copertura del 24–30 giugno da attestare. La policy temporale dei tre file moderni richiede ancora evidenza del provider. |
+| Consegna operativa | Al checkpoint del 2 dicembre la baseline reale era a revisione 0; la consegna della successiva migrazione Admin si era arrestata prima della mutazione. | La cassa c401 resta il rollback documentato. Un nuovo pacchetto richiede propri receipt, backup e qualificazione. |
+| Win7 e staging | L'host ASUS è Windows 11. La matrice Win7 SP1 richiede target e periferiche; la readiness staging è legata a shop, run, client e deployment. | Evidenze esterne aperte. Le prove sintetiche e le precedenti deroghe restano attribuite alla campagna di origine. |
+
+L'esito di CI, Release Pack e delle qualifiche successive è legato allo SHA riportato dalle rispettive ricevute e nel report consolidato di questa recovery.
+
 ## Final stability closeout — 2026-08-11
 
 - Repository closeout classification:

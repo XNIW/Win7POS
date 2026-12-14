@@ -617,7 +617,6 @@ namespace Win7POS.Wpf.Pos.Dialogs
             public Win7POS.Core.Reports.SalesReportEntryKey ReportKey { get; set; }
             public bool IsHistorical => ReportKey?.Origin == Win7POS.Core.Reports.SalesReportOrigin.Historical;
             public bool CanRefundNative => !IsHistorical;
-            public string OriginText => PosLocalization.T(IsHistorical ? "historyReport.originGetnet" : "historyReport.originNative");
             public long SaleId { get; set; }
             public string SaleCode { get; set; }
             public int Kind { get; set; }

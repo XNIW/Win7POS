@@ -42,8 +42,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         public ICommand ImportHistoryCommand { get; private set; }
         public ICommand CancelReportCommand { get; private set; }
         public Task ReloadAnalyticalAsync() => SelectedTabIndex == 1 ? LoadAnalyticalHistoryAsync() : LoadAnalyticalDailyAsync();
-        public string[] ReportOriginLabels => new[] { PosLocalization.T("historyReport.originAll"), PosLocalization.T("historyReport.originNative"), PosLocalization.T("historyReport.originGetnet") };
-        public int ReportOriginIndex
+        internal int ReportOriginIndex
         {
             get => _reportOriginIndex;
             set { if (value < 0 || value > 2 || value == _reportOriginIndex) return; _reportOriginIndex = value; InvalidateAnalyticalReport(); OnPropertyChanged(); }
@@ -61,7 +60,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             if(context==null)return PosLocalization.T("historyReport.coverageNotLoaded");
             var text=PosLocalization.T("historyReport.coverage."+context.Snapshot.Coverage.Status);
-            if(context.NativeComponentUnavailable)text=PosLocalization.T("historyReport.nativeUnavailable")+" "+text;
+            if (context.Snapshot.Coverage.CanPublish && (context.Filter.Origins & SalesReportOrigins.Native) == 0)
+                text = PosLocalization.T("historyReport.nativeUnavailable") + " " + text;
             if(context.Snapshot.Coverage.CanPublish)
             {
                 var calendar=context.Filter.SelectedDates.Count>0?context.Filter.SelectedDates.Count:(context.Filter.ToExclusive-context.Filter.FromInclusive).Days;
@@ -174,7 +174,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             OnPropertyChanged(nameof(NativeReportComponentAvailable));OnPropertyChanged(nameof(NativeReceiptCountText));OnPropertyChanged(nameof(PeriodNativeReceiptCountText));OnPropertyChanged(nameof(MarkedNativeReceiptCountText));
             OnPropertyChanged(nameof(ReportNumbersVisible)); OnPropertyChanged(nameof(ReportCoverageText)); OnPropertyChanged(nameof(HistoricalMovementCountText));
-            OnPropertyChanged(nameof(ReportOriginLabels)); OnPropertyChanged(nameof(ShowHistoryEmptyMessage));
+            OnPropertyChanged(nameof(ShowHistoryEmptyMessage));
             RaiseCanExecuteChanged(); (ImportHistoryCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged(); (CancelReportCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
         private void DemandAnalyticalPermission()
@@ -457,11 +457,14 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             var context = await GetAnalyticalExportContextAsync(request, CancellationToken.None).ConfigureAwait(true);
             var authority = _reportSession.CaptureSalesReportReadAuthority(context.Filter, PermissionCodes.DailyCloseView);
-            var builder = new StringBuilder(); builder.AppendLine(SalesReportCsvSerializer.Header); builder.AppendLine(SalesReportCsvSerializer.Serialize(SalesReportCsvRow.Metadata(context.Snapshot)));
+            var builder = new StringBuilder();
+            builder.AppendLine(SalesReportCsvSerializer.OperatorHeader);
+            builder.AppendLine(SalesReportCsvSerializer.SerializeForOperator(SalesReportCsvRow.Metadata(context.Snapshot), context.Filter.Origins));
             var page = context.Snapshot.FirstPage;
             while (true)
             {
-                foreach (var entry in page.Entries) builder.AppendLine(SalesReportCsvSerializer.Serialize(SalesReportCsvRow.Movement(context.Snapshot.Token, context.Snapshot.Coverage, entry)));
+                foreach (var entry in page.Entries)
+                    builder.AppendLine(SalesReportCsvSerializer.SerializeForOperator(SalesReportCsvRow.Movement(context.Snapshot.Token, context.Snapshot.Coverage, entry), context.Filter.Origins));
                 if (builder.Length > 4 * 1024 * 1024) throw new InvalidOperationException("report_use_stream_export");
                 if (!page.HasMore) break;
                 page = await context.Query.GetPageAsync(context.Snapshot.Token, context.Filter, context.NativeTimePolicy, page.NextCursor, 200, CancellationToken.None).ConfigureAwait(true);

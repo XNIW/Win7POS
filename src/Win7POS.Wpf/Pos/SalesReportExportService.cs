@@ -55,8 +55,8 @@ namespace Win7POS.Wpf.Pos
                     {
                         using (var writer = new StreamWriter(stream, new UTF8Encoding(true), 65536, leaveOpen: true))
                         {
-                            writer.WriteLine(SalesReportCsvSerializer.Header);
-                            writer.WriteLine(SalesReportCsvSerializer.Serialize(SalesReportCsvRow.Metadata(context.Snapshot)));
+                            writer.WriteLine(SalesReportCsvSerializer.OperatorHeader);
+                            writer.WriteLine(SalesReportCsvSerializer.SerializeForOperator(SalesReportCsvRow.Metadata(context.Snapshot), context.Filter.Origins));
                             var page = context.Snapshot.FirstPage;
                             while (true)
                             {
@@ -64,7 +64,7 @@ namespace Win7POS.Wpf.Pos
                                 foreach (var entry in page.Entries)
                                 {
                                     cancellationToken.ThrowIfCancellationRequested();
-                                    writer.WriteLine(SalesReportCsvSerializer.Serialize(SalesReportCsvRow.Movement(context.Snapshot.Token, context.Snapshot.Coverage, entry)));
+                                    writer.WriteLine(SalesReportCsvSerializer.SerializeForOperator(SalesReportCsvRow.Movement(context.Snapshot.Token, context.Snapshot.Coverage, entry), context.Filter.Origins));
                                 }
                                 if (!page.HasMore) break;
                                 page = await context.Query.GetPageAsync(context.Snapshot.Token, context.Filter, context.NativeTimePolicy, page.NextCursor, 200, cancellationToken).ConfigureAwait(false);

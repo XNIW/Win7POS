@@ -25,19 +25,23 @@ namespace Win7POS.Wpf.Pos.Dialogs
         private Dispatcher _registerDispatcher;
         private SalesReportCursor _registerNextCursor;
         private bool _registerHasMore;
-        private int _registerOriginIndex;
         private DispatcherTimer _registerRevisionTimer;
         public ICommand LoadMoreCommand { get; private set; }
         public bool HasAnalyticalControls => !_isRefundScanMode;
         public bool RegisterNumbersVisible => _isRefundScanMode || (Volatile.Read(ref _registerAuthorityCurrent) && _registerContext?.Snapshot.Coverage.CanPublish == true &&
             _registerSession?.IsSalesReportReadAuthorityCurrent(_registerReadAuthority, _registerContext.Filter) == true && _registerContext.Coordinator.IsCurrent(_registerContext.Snapshot.Token));
-        public string[] RegisterOriginLabels => new[] { PosLocalization.T("historyReport.originAll"), PosLocalization.T("historyReport.originNative"), PosLocalization.T("historyReport.originGetnet") };
-        public int RegisterOriginIndex
+        public string RegisterCoverageText
         {
-            get => _registerOriginIndex;
-            set { if (value < 0 || value > 2 || value == _registerOriginIndex) return; _registerOriginIndex = value; ClearAnalyticalRegister(); OnPropertyChanged(); if (!IsBusy) LoadCommand.Execute(null); }
+            get
+            {
+                var context = _registerContext;
+                if (context == null) return PosLocalization.T("historyReport.coverageNotLoaded");
+                var coverage = PosLocalization.T("historyReport.coverage." + context.Snapshot.Coverage.Status);
+                return context.NativeComponentUnavailable && context.Snapshot.Coverage.CanPublish
+                    ? PosLocalization.T("historyReport.nativeUnavailable") + " " + coverage
+                    : coverage;
+            }
         }
-        public string RegisterCoverageText => _registerContext == null ? PosLocalization.T("historyReport.coverageNotLoaded") : PosLocalization.T("historyReport.coverage." + _registerContext.Snapshot.Coverage.Status);
         private void InitializeAnalyticalRegister(OperatorSession session)
         {
             _registerSession = session;
@@ -127,8 +131,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 if (!_registerSession.TryGetAuthorizationBoundUser(out var user)) throw new InvalidOperationException("report_authorization_required");
                 var canAll = _canViewAll && _permissionService.Has(PermissionCodes.RegisterViewAll);
                 var operatorId = canAll ? _forceOperatorId ?? (SelectedOperator?.Id > 0 ? SelectedOperator.Id : (int?)null) : user.Id;
-                var origins = RegisterOriginIndex == 1 ? SalesReportOrigins.Native : RegisterOriginIndex == 2 ? SalesReportOrigins.Historical : SalesReportOrigins.All;
-                var context = await _service.OpenAnalyticalReportAsync(from, to, origins, canAll, operatorId, CodeSearch, cancellation.Token).ConfigureAwait(true);
+                var context = await _service.OpenAvailableAnalyticalReportAsync(from, to, SalesReportOrigins.All,
+                    canAll, operatorId, CodeSearch, cancellation.Token).ConfigureAwait(true);
                 cancellation.Token.ThrowIfCancellationRequested(); DemandAnalyticalRegisterPermission();
                 if (!IsCurrentListLoad(version)) return;
                 var authority = _registerSession.CaptureSalesReportReadAuthority(context.Filter, PermissionCodes.RegisterView);
@@ -151,8 +155,11 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 Total = entry.SignedAmountClp, TimeText = entry.BusinessDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture), IsVoided = entry.IsVoided
             }));
             var emptyLines = new ObservableCollection<DetailLineRow>();
-            var status = context.Snapshot.Coverage.CanPublish ? PosLocalization.F("historyReport.registerSummary", context.Snapshot.Summary.NativePositiveReceiptCount,
-                context.Snapshot.Summary.HistoricalMovementCount, MoneyClp.FormatDisplay(context.Snapshot.Summary.BalanceClp)) : PosLocalization.T("historyReport.coverage." + context.Snapshot.Coverage.Status);
+            var summary = context.Snapshot.Summary;
+            var status = context.Snapshot.Coverage.CanPublish
+                ? PosLocalization.F("historyReport.registerSummary", MoneyClp.FormatDisplay(summary.GrossPositiveClp),
+                    MoneyClp.FormatDisplay(summary.ReversalsClp), MoneyClp.FormatDisplay(summary.BalanceClp))
+                : PosLocalization.T("historyReport.coverage." + context.Snapshot.Coverage.Status);
             var capturedContext = context;
             if (!TryCaptureAnalyticalRegister(context, authority, page.Token, () =>
             {
@@ -197,7 +204,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 {
                     DemandAnalyticalRegisterPermission(); if (!IsCurrentSelection(selected, version)) return;
                     receiptText = string.Empty;
-                    summaryText = PosLocalization.F("historyReport.detail", PosLocalization.T("historyReport.originGetnet"), entry.Reference,
+                    summaryText = PosLocalization.F("historyReport.detail", entry.Reference,
                         entry.BusinessDateTime.ToString("yyyy-MM-dd HH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture), MoneyClp.FormatDisplay(entry.CardClp), PosLocalization.T("historyReport.itemsUnavailable"));
                 }
                 else

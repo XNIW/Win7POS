@@ -26,7 +26,6 @@
         <StackPanel Grid.Row="0">
             <TextBlock Text="{loc:Loc sales.register.title}" Style="{StaticResource DialogTitleStyle}"/>
             <WrapPanel Margin="0,0,0,8" Visibility="{Binding HasAnalyticalControls, Converter={StaticResource BoolToVis}}">
-                <ComboBox ItemsSource="{Binding RegisterOriginLabels}" SelectedIndex="{Binding RegisterOriginIndex}" MinWidth="180" Margin="0,0,8,0"/>
                 <Button Content="{loc:Loc historyReport.loadMore}" Command="{Binding LoadMoreCommand}" Style="{StaticResource OutlineButtonStyle}" Margin="0,0,8,0"/>
                 <TextBlock Text="{Binding RegisterCoverageText}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="500" FontSize="10"/>
             </WrapPanel>
@@ -150,7 +149,6 @@
                                                 <TextBlock Text="{Binding VoidedText, Mode=OneWay}" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="DarkRed" FontSize="11"/>
                                             </StackPanel>
                                             <TextBlock Text="{Binding TimeText, Mode=OneWay}" Margin="0,2,0,0" FontSize="11" Foreground="#666"/>
-                                            <TextBlock Text="{Binding OriginText}" Margin="0,2,0,0" FontSize="10" Foreground="#5C3778"/>
                                         </StackPanel>
                                         <TextBlock Grid.Column="1" Text="{Binding TotalDisplay, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"/>
                                     </Grid>

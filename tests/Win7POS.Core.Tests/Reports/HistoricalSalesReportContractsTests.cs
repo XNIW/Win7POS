@@ -103,6 +103,12 @@ public sealed class HistoricalSalesReportContractsTests
         StringAssert.Contains(line, ";\"000123\";\"Getnet\";\"financial-id\";\"4047659322\";");
         Assert.IsFalse(line.Contains("'=", StringComparison.Ordinal));
         Assert.AreEqual(26, ParseCsv(line).Count);
+        var operational = ParseCsv(SalesReportCsvSerializer.SerializeForOperator(
+            SalesReportCsvRow.Movement(Token(), new SalesReportCoverage(SalesReportCoverageStatus.VerifiedSubset), entry), SalesReportOrigins.Historical));
+        CollectionAssert.AreEqual(new[] {
+            "MOVEMENT", "win7pos-sales-summary-v1", "VerifiedSubset", "2026-08-01T00:00:00.0000000", "Cancellation",
+            "-700", "0", "0", "0", "-700", "", "000123", "", "", ""
+        }, operational.ToArray());
     }
 
     [TestMethod]
@@ -116,6 +122,12 @@ public sealed class HistoricalSalesReportContractsTests
         Assert.AreEqual("VerifiedSubset", cells[3]);
         Assert.AreEqual(string.Empty, cells[10]);
         Assert.AreEqual(string.Empty, cells[25]);
+        var historical = ParseCsv(SalesReportCsvSerializer.SerializeForOperator(SalesReportCsvRow.Metadata(snapshot), SalesReportOrigins.Historical));
+        var mixed = ParseCsv(SalesReportCsvSerializer.SerializeForOperator(SalesReportCsvRow.Metadata(snapshot), SalesReportOrigins.All));
+        Assert.AreEqual("REPORT", historical[0]);
+        Assert.AreEqual("VerifiedSubset", historical[2]);
+        Assert.AreEqual(string.Empty, historical[13]);
+        Assert.AreEqual("0", mixed[13]);
         Assert.ThrowsExactly<InvalidOperationException>(() => SalesReportCsvRow.Movement(token, new SalesReportCoverage(SalesReportCoverageStatus.PendingOwnershipVerification), Entry(SalesReportOrigin.Native, 1, 1000, 0, 0, 1000)));
     }
 
