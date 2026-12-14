@@ -155,10 +155,11 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 Total = entry.SignedAmountClp, TimeText = entry.BusinessDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture), IsVoided = entry.IsVoided
             }));
             var emptyLines = new ObservableCollection<DetailLineRow>();
-            var nativeCount = context.NativeComponentUnavailable ? PosLocalization.T("historyReport.notAvailable")
-                : context.Snapshot.Summary.NativePositiveReceiptCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
-            var status = context.Snapshot.Coverage.CanPublish ? PosLocalization.F("historyReport.registerSummary", nativeCount,
-                context.Snapshot.Summary.HistoricalMovementCount, MoneyClp.FormatDisplay(context.Snapshot.Summary.BalanceClp)) : PosLocalization.T("historyReport.coverage." + context.Snapshot.Coverage.Status);
+            var summary = context.Snapshot.Summary;
+            var status = context.Snapshot.Coverage.CanPublish
+                ? PosLocalization.F("historyReport.registerSummary", MoneyClp.FormatDisplay(summary.GrossPositiveClp),
+                    MoneyClp.FormatDisplay(summary.ReversalsClp), MoneyClp.FormatDisplay(summary.BalanceClp))
+                : PosLocalization.T("historyReport.coverage." + context.Snapshot.Coverage.Status);
             var capturedContext = context;
             if (!TryCaptureAnalyticalRegister(context, authority, page.Token, () =>
             {

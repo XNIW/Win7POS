@@ -18,7 +18,9 @@ using System.Windows.Threading;
 using Dapper;
 using Win7POS.Core.Import;
 using Win7POS.Core.Online;
+using Win7POS.Core.Reports;
 using Win7POS.Core.Security;
+using Win7POS.Core.Util;
 using Win7POS.Data.Import;
 using Win7POS.Data.Online;
 using Win7POS.Wpf.Infrastructure.Security;
@@ -76,7 +78,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         "out_of_scope_file_cannot_borrow_proof","revoked_provider_proof_cannot_prepare",
                         "already_imported_file_has_no_second_write","undone_file_is_not_reported_as_already_registered","empty_calendar_is_not_loaded_data",
                         "available_history_survives_missing_native_policy","unobserved_days_are_not_zero_rows",
-                        "register_composes_history_without_origin_controls","register_reference_filter_survives_fallback","register_operator_filter_survives_fallback"};
+                        "register_composes_history_without_origin_controls","register_reference_filter_survives_fallback","register_operator_filter_survives_fallback",
+                        "operator_report_exports_financial_columns"};
                     probe.Check("required_paths_executed",required.All(probe._observations.Contains));
                     TypedQaDiagnosticWriter.CompleteScenario(probe._failedCases==0);
                     return (probe._failedCases==0?"PASS":"FAIL")+" "+scenario+" checks="+probe._checks.ToString(CultureInfo.InvariantCulture);
@@ -453,6 +456,9 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         Check("unobserved_days_are_not_zero_rows",report.ReportCoverageText.Contains(PosLocalization.F("historyReport.observedDays",1,2))&&report.HistoryToolbarSummary.Contains("1 days with recorded movements"));
                         Check("unknown_native_receipts_and_cash_are_not_zero",report.NativeReceiptCountText==PosLocalization.T("historyReport.notAvailable")&&report.CashAmountDisplay==PosLocalization.T("historyReport.notAvailable")&&report.HistoryRows[0].CashDisplay==PosLocalization.T("historyReport.notAvailable"));
                         Capture("guided-report-observed-days-synthetic",view);
+                        var csv = await report.GetExportCsvContentAsync(ExportRequest.ForDay(new DateTime(2000, 1, 2)));
+                        Check("operator_report_exports_financial_columns", csv.StartsWith(SalesReportCsvSerializer.OperatorHeader + Environment.NewLine, StringComparison.Ordinal) &&
+                            csv.Contains("\"000123\"") && !csv.Contains("source_sheet") && !csv.Contains("Getnet"));
                         await CheckRegisterCoverageAsync(owner, service, f.Operator);
                         var from=report.HistoryFromText;var to=report.HistoryToText;
                         using(var model=new HistoricalSalesImportViewModel(service,f.Operator))
@@ -486,7 +492,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 Check("register_composes_history_without_origin_controls", register.RegisterNumbersVisible && row.IsHistorical &&
                     !row.CanRefundNative && row.SaleCode == "000123" && row.Total == 1000 &&
                     register.RegisterCoverageText.Contains(PosLocalization.T("historyReport.nativeUnavailable")) &&
-                    register.Status.Contains(PosLocalization.T("historyReport.notAvailable")) &&
+                    register.Status == PosLocalization.F("historyReport.registerSummary", MoneyClp.FormatDisplay(1000), MoneyClp.FormatDisplay(0), MoneyClp.FormatDisplay(1000)) &&
                     !Descendants<ComboBox>(dialog).Any(c => BindingPath(c, ComboBox.SelectedIndexProperty) == "RegisterOriginIndex") &&
                     !Descendants<TextBlock>(dialog).Any(t => BindingPath(t, TextBlock.TextProperty) == "OriginText"));
 

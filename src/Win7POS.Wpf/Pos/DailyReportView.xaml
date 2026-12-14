@@ -120,7 +120,7 @@
             </Border>
             <Border Grid.Column="1" Background="#F3E5F5" BorderBrush="#9B7BAD" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="4,0" MinHeight="48">
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{loc:Loc historyReport.originNative}" FontSize="10" Foreground="#555" Margin="0,0,0,2"/>
+                    <TextBlock Text="{loc:Loc common.receipts}" FontSize="10" Foreground="#555" Margin="0,0,0,2"/>
                     <TextBlock Text="{Binding NativeReceiptCountText, Mode=OneWay}" FontWeight="Bold" FontSize="16" Foreground="#7B1FA2"/>
                 </StackPanel>
             </Border>
@@ -402,7 +402,7 @@
                                 <TextBlock Text="{Binding PeriodGrossDisplay, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"/>
                             </StackPanel>
                             <StackPanel Grid.Column="3" Margin="8,0,0,0">
-                                <TextBlock Text="{loc:Loc historyReport.originNative}" FontSize="10" Foreground="#666"/>
+                                <TextBlock Text="{loc:Loc common.receipts}" FontSize="10" Foreground="#666"/>
                                 <TextBlock Text="{Binding PeriodNativeReceiptCountText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"/>
                             </StackPanel>
                             <StackPanel Grid.Column="4" Margin="8,0,0,0">
@@ -455,7 +455,7 @@
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>
                                     <DataGridTextColumn Binding="{Binding NativeReceiptCountText}" Width="70">
-                                        <DataGridTextColumn.Header><TextBlock Text="{loc:Loc historyReport.originNative}" TextWrapping="Wrap" Width="54"/></DataGridTextColumn.Header>
+                                        <DataGridTextColumn.Header><TextBlock Text="{loc:Loc common.receipts}" TextWrapping="Wrap" Width="54"/></DataGridTextColumn.Header>
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="HorizontalAlignment" Value="Right"/>
@@ -594,7 +594,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
-                                                <TextBlock Text="{loc:Loc historyReport.originNative}" FontSize="11" Foreground="#666"/>
+                                                <TextBlock Text="{loc:Loc common.receipts}" FontSize="11" Foreground="#666"/>
                                                 <TextBlock Text="{loc:Loc common.gross}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
                                                 <TextBlock Text="{loc:Loc common.returns}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
                                                 <TextBlock Text="{loc:Loc historyReport.movementBalance}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
@@ -618,7 +618,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
-                                                <TextBlock Text="{loc:Loc historyReport.originNative}" FontSize="11" Foreground="#666"/>
+                                                <TextBlock Text="{loc:Loc common.receipts}" FontSize="11" Foreground="#666"/>
                                                 <TextBlock Text="{loc:Loc common.gross}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
                                                 <TextBlock Text="{loc:Loc common.returns}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
                                                 <TextBlock Text="{loc:Loc historyReport.movementBalance}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
@@ -642,7 +642,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0">
-                                                <TextBlock Text="{loc:Loc historyReport.originNative}" FontSize="11" Foreground="#666"/>
+                                                <TextBlock Text="{loc:Loc common.receipts}" FontSize="11" Foreground="#666"/>
                                                 <TextBlock Text="{loc:Loc common.gross}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
                                                 <TextBlock Text="{loc:Loc common.returns}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>
                                                 <TextBlock Text="{loc:Loc historyReport.movementBalance}" FontSize="11" Foreground="#666" Margin="0,4,0,0"/>

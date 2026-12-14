@@ -352,7 +352,9 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 var noOverwrite = false; try { await ExportAsync(f, workflow, context, destination, false, false); } catch (IOException) { noOverwrite = true; }
                 var original = File.ReadAllBytes(destination);
                 var tampered = await ExportAsync(f, workflow, context, destination, false, false, true, true);
-                test.Check("export_publication_outcome", published.Outcome == SalesReportPublicationOutcome.Published && published.Token.Equals(context.Snapshot.Token) && noOverwrite && tampered.Outcome == SalesReportPublicationOutcome.FailedBeforePublication && tampered.ErrorCode == "report_publication_content_changed" && original.SequenceEqual(File.ReadAllBytes(destination)));
+                var deliveredCsv = File.ReadAllText(destination);
+                test.Check("export_publication_outcome", published.Outcome == SalesReportPublicationOutcome.Published && published.Token.Equals(context.Snapshot.Token) && noOverwrite && tampered.Outcome == SalesReportPublicationOutcome.FailedBeforePublication && tampered.ErrorCode == "report_publication_content_changed" && original.SequenceEqual(File.ReadAllBytes(destination)) &&
+                    deliveredCsv.StartsWith(SalesReportCsvSerializer.OperatorHeader + Environment.NewLine, StringComparison.Ordinal) && deliveredCsv.Contains("9000") && !deliveredCsv.Contains("source_sheet"));
                 await f.ApplyAsync(await f.PlanAsync(id: "invalidates-report"));
                 var stale = false; try { await context.Query.ValidateAsync(context.Snapshot.Token, context.Filter, context.NativeTimePolicy, CancellationToken.None); } catch (ReportSnapshotStaleException) { stale = true; }
                 test.Check("snapshot_invalidation", stale);

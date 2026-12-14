@@ -31,8 +31,9 @@ function Forbid-Pattern([string]$label, [string]$text, [string]$pattern) {
 
 . (Join-Path $PSScriptRoot 'sales-sync-outbox-gate-helpers.ps1')
 
-function Get-ReceiptMethod([string]$text,[string]$name) {
-    $matches=[regex]::Matches($text,'(?m)^\s*(?:private|internal|public)\s+(?:static\s+)?(?:async\s+)?\S+\s+'+[regex]::Escape($name)+'\s*\(')
+function Get-ReceiptMethod([string]$text,[string]$name,[switch]$AsyncOnly) {
+    $asyncPattern = if ($AsyncOnly) { 'async\s+' } else { '(?:async\s+)?' }
+    $matches=[regex]::Matches($text,'(?m)^\s*(?:private|internal|public)\s+(?:static\s+)?'+$asyncPattern+'\S+\s+'+[regex]::Escape($name)+'\s*\(')
     if($matches.Count -ne 1){return ''}
     $body=Find-CSharpMethodBodyStart $text $matches[0].Index
     if($null -eq $body -or $body.Kind -cne 'block'){return ''}
@@ -105,10 +106,11 @@ function Get-AnalyticalReceiptViolations([string]$daily,[string]$analytical) {
 
 function Get-AvailableReportViolations([string]$workflow) {
     $errors=[Collections.Generic.List[string]]::new()
-    $available=Get-ReceiptMethod $workflow 'OpenAvailableAnalyticalReportAsync'
-    if($available -notmatch 'if\(origins!=SalesReportOrigins\.All\|\|context\.Snapshot\.Coverage\.Status!=SalesReportCoverageStatus\.PolicyRequired\)return context;' -or
-       $available -notmatch 'OpenAnalyticalReportAsync\(fromInclusive,toExclusive,origins,canViewAllOperators,operatorId,null,cancellationToken\)' -or
-       $available -notmatch 'OpenAnalyticalReportAsync\(fromInclusive,toExclusive,SalesReportOrigins\.Historical,canViewAllOperators,operatorId,null,cancellationToken\)' -or
+    $available=Get-ReceiptMethod $workflow 'OpenAvailableAnalyticalReportAsync' -AsyncOnly
+    if($workflow -notmatch '=> OpenAvailableAnalyticalReportAsync\(fromInclusive, toExclusive, origins, canViewAllOperators, operatorId, null, cancellationToken\);' -or
+       $available -notmatch 'if\(origins!=SalesReportOrigins\.All\|\|context\.Snapshot\.Coverage\.Status!=SalesReportCoverageStatus\.PolicyRequired\)return context;' -or
+       $available -notmatch 'OpenAnalyticalReportAsync\(fromInclusive, toExclusive, origins, canViewAllOperators, operatorId, referenceSearch, cancellationToken\)' -or
+       $available -notmatch 'OpenAnalyticalReportAsync\(fromInclusive, toExclusive, SalesReportOrigins\.Historical, canViewAllOperators, operatorId, referenceSearch, cancellationToken\)' -or
        $available -notmatch 'new SalesReportContext\(available\.Filter,available\.NativeTimePolicy,available\.Snapshot,available\.Query,available\.Coordinator,true\)' -or
        $available -match '\bcatch\b|TimeZoneInfo\.Local|DateTime\.Now') {
         $errors.Add('available report must retain the exact operator scope, effective historical filter/token and missing-native marker; fallback only for missing native policy')
@@ -286,7 +288,9 @@ foreach($mutation in $receiptMutations){
 $availableViolations=@(Get-AvailableReportViolations $reportWorkflow)
 if($availableViolations.Count){foreach($violation in $availableViolations){Fail $violation}}else{Pass 'available component uses the canonical query, unchanged operator scope and effective filter/token'}
 $availableMutations=@(
-    @{name='scope';text=$reportWorkflow.Replace('origins,canViewAllOperators,operatorId,null,cancellationToken','origins,true,null,null,cancellationToken')},
+    @{name='scope';text=$reportWorkflow.Replace('origins, canViewAllOperators, operatorId, referenceSearch, cancellationToken','origins, true, null, referenceSearch, cancellationToken')},
+    @{name='daily scope';text=$reportWorkflow.Replace('origins, canViewAllOperators, operatorId, null, cancellationToken','origins, true, null, null, cancellationToken')},
+    @{name='fallback reference filter';text=$reportWorkflow.Replace('SalesReportOrigins.Historical, canViewAllOperators, operatorId, referenceSearch, cancellationToken','SalesReportOrigins.Historical, canViewAllOperators, operatorId, null, cancellationToken')},
     @{name='fallback reason';text=$reportWorkflow.Replace('Status!=SalesReportCoverageStatus.PolicyRequired','Status!=SalesReportCoverageStatus.PendingOwnershipVerification')},
     @{name='effective filter';text=$reportWorkflow.Replace('available.Filter,available.NativeTimePolicy','context.Filter,available.NativeTimePolicy')},
     @{name='unavailable marker';text=$reportWorkflow.Replace('available.Coordinator,true','available.Coordinator,false')}
