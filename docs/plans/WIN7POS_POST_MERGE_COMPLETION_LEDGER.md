@@ -1,5 +1,11 @@
 # Win7POS post-merge completion ledger
 
+## Qualifica della latenza del carrello — 15 dicembre 2026
+
+Il pacchetto ufficiale di main 21d55011 ha completato due Integrated12 valide con p95 sopra 250 ms in entrambe le viste. Il candidato pre-merge 66f0865 aveva superato Integrated12 e Final60 con lo stesso albero. Le qualifiche appartengono ai pacchetti misurati.
+
+Sul carico diagnostico da 100.000 prodotti e 500 righe, la sola rimozione dell'animazione dal pannello di attesa ha ridotto il p95 da 193,220/209,345 ms a 136,997/150,718 ms in lista/griglia. Il controllo finale con animazione ha misurato 253,989/254,678 ms. Con il messaggio statico il p95 è 147,203/150,052 ms su 60 scansioni warm per vista. La prova funzionale verifica che il pannello blocchi ancora i clic e si chiuda al termine dell'operazione. Le due qualifiche lunghe richiedono il pacchetto ufficiale del merge e i relativi receipt.
+
 ## Recovery checkpoint — 14 dicembre 2026
 
 Il riferimento remoto iniziale è `c00e0481b086c4adce23fe289f0dde83f177a506`. Il checkout ASUS è stato aggiornato di 109 commit tramite fast-forward dopo il backup locale dei due file untracked. Inventariati 162 branch locali, 124 remoti, 99 worktree, sei cloni indipendenti e uno stash. Le 147 PR iniziali comprendevano 131 merge, 12 chiusure senza merge e quattro PR aperte. Gli originali dei lavori locali con contenuto storico rimangono recuperabili.
