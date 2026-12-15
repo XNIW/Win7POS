@@ -124,6 +124,15 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 host = new Window { Content = view, Width = 1024, Height = 768, ShowInTaskbar = false };
                 host.Show();
                 await WaitAsync(() => loaded && !vm.IsBusy, "real view initialization");
+                var overlay = (Border)view.FindName("BusyOverlay");
+                Require(overlay.Visibility == Visibility.Collapsed, "idle cart must leave input available");
+                vm.IsBusy = true;
+                Require(overlay.Visibility == Visibility.Visible && overlay.IsHitTestVisible && overlay.Background != null,
+                    "busy cart must continue to shield pointer input");
+                Require(overlay.Child is TextBlock message && !string.IsNullOrWhiteSpace(message.Text),
+                    "busy cart must show a static loading message");
+                vm.IsBusy = false;
+                Require(overlay.Visibility == Visibility.Collapsed, "busy shield must clear on completion");
                 phase = "cart mode persistence dispatcher progress";
                 await VerifyCartModePersistenceAsync(vm);
                 phase = "child environment failure is terminal";

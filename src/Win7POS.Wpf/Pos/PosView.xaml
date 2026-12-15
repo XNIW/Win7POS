@@ -659,14 +659,12 @@
             </Grid>
         </Border>
 
-        <!-- Overlay IsBusy: pagamento, stampa, operazioni lunghe -->
-        <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Grid.ColumnSpan="2"
+        <!-- Keep the busy shield and its message static while short scans update the cart. -->
+        <Border x:Name="BusyOverlay" Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Grid.ColumnSpan="2"
                 Background="#E0FFFFFF" Panel.ZIndex="10"
                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                <ProgressBar IsIndeterminate="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Width="200" Height="6" Margin="0,0,0,12"/>
-                <TextBlock Text="{loc:Loc common.loading}" FontSize="14" Foreground="#555"/>
-            </StackPanel>
+            <TextBlock Text="{loc:Loc common.loading}" FontSize="14" Foreground="#555"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
     </Grid>
 </UserControl>
