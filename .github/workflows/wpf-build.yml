@@ -31,22 +31,18 @@ jobs:
     permissions:
       actions: read
       contents: read
+    env:
+      WIN7POS_INSTALLER_ROLLBACK_SHA: c4015dd1d7deac74c38bcb4532532ea511ba1880
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          path: rehearsal
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          ref: ${{ env.WIN7POS_INSTALLER_ROLLBACK_SHA }}
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          persist-credentials: false
-          ref: c4015dd1d7deac74c38bcb4532532ea511ba1880
-          path: rollback
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        with:
-          global-json-file: rollback/global.json
+          global-json-file: global.json
       - name: Rebuild the previous delivered version for the upgrade test
         shell: pwsh
-        working-directory: rollback
         run: |
           $env:WIN7POS_DOTNET_EXE = (Get-Command dotnet).Source
           dotnet restore Win7POS.slnx --locked-mode
@@ -54,6 +50,11 @@ jobs:
           $env:ISCC_EXE = (& ./scripts/win7pos/windows/install-pinned-inno-setup.ps1 -ToolDirectory "$env:RUNNER_TEMP/inno" | Select-Object -Last 1)
           pwsh -NoProfile -File ./scripts/win7pos/windows/build-release-x86.ps1 -SkipRestore -BuildInstaller
           exit $LASTEXITCODE
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: rehearsal
       - name: Verify the official installer and exercise installation, upgrade and removal
         shell: pwsh
         env:
@@ -64,7 +65,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP verified-release
           & ./rehearsal/scripts/win7pos/windows/test-downloaded-release-pack.ps1 -RunId $env:QA_RELEASE_ID -ExpectedCommitSha $env:QA_SOURCE_SHA -OutputDirectory $dir
           Remove-Item Env:GH_TOKEN
-          & ./rehearsal/scripts/qa/Test-HostedInstallerLifecycle.ps1 -VerifiedDirectory $dir -PreviousDirectory ./rollback
+          & ./rehearsal/scripts/qa/Test-HostedInstallerLifecycle.ps1 -VerifiedDirectory $dir -PreviousDirectory .
   build-wpf:
     if: inputs.installer_release_run == ''
     runs-on: windows-latest
