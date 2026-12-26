@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Win7POS.Core.Models;
 using Win7POS.Core.Products;
@@ -67,6 +68,9 @@ namespace Win7POS.Data.Repositories
             _queries.CountDetailsAsync(query, categoryId, supplierId);
 
         public Task<ProductCatalogStats> GetCatalogStatsAsync() => _queries.GetCatalogStatsAsync();
+
+        public Task<ProductCatalogStats> GetCatalogStatsAsync(CancellationToken cancellationToken) =>
+            _queries.GetCatalogStatsAsync(cancellationToken);
 
         public Task<ProductDetailsPageSnapshot> SearchDetailsPageAsync(
             ProductPageFilter filter,
@@ -320,7 +324,7 @@ namespace Win7POS.Data.Repositories
         public int TotalProducts { get; set; }
         public int TotalCategories { get; set; }
         public int TotalSuppliers { get; set; }
-        public long TotalStockUnits { get; set; }
+        public decimal TotalStockUnits { get; set; }
         public int ZeroStockProducts { get; set; }
     }
 }

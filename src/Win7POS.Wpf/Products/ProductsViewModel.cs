@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -19,7 +20,7 @@ using Win7POS.Wpf.Products.Images;
 
 namespace Win7POS.Wpf.Products
 {
-    public sealed class ProductsViewModel : INotifyPropertyChanged
+    public sealed class ProductsViewModel : INotifyPropertyChanged, IDisposable
     {
         private readonly ProductsWorkflowService _service;
         private readonly FileLogger _logger = new FileLogger("ProductsViewModel");
@@ -35,6 +36,15 @@ namespace Win7POS.Wpf.Products
         private bool _suppressSelectorText;
         private bool _areFiltersDirty;
         private bool _loaded;
+        private bool _disposed;
+        private readonly Func<bool> _isCurrentSession;
+        internal bool IsCurrent => !_disposed && (_isCurrentSession?.Invoke() ?? true);
+        private long _pageRevision = -1;
+        private Task _loadTask = Task.CompletedTask;
+        private Task _pageTask = Task.CompletedTask;
+        private Task _pendingStats = Task.CompletedTask;
+        private CancellationTokenSource _statsRequest;
+        internal Task CatalogStatsTask { get; private set; } = Task.CompletedTask;
         private string _appliedSearchText = string.Empty;
         private int? _appliedCategoryId;
         private int? _appliedSupplierId;
@@ -46,7 +56,8 @@ namespace Win7POS.Wpf.Products
         private int _totalCount;
         private const int PageSize = 200;
 
-        public ObservableCollection<ProductDetailsRow> Items { get; } = new ObservableCollection<ProductDetailsRow>();
+        private readonly ProductRows _rows = new ProductRows();
+        public ObservableCollection<ProductDetailsRow> Items => _rows;
         public ObservableCollection<CategoryListItem> Categories { get; } = new ObservableCollection<CategoryListItem>();
         public ObservableCollection<SupplierListItem> Suppliers { get; } = new ObservableCollection<SupplierListItem>();
         public ObservableCollection<CategoryListItem> FilteredCategories { get; } = new ObservableCollection<CategoryListItem>();
@@ -267,7 +278,11 @@ namespace Win7POS.Wpf.Products
         public ICommand ClearFiltersCommand { get; }
 
         public ProductsViewModel(IPermissionService permissionService = null, ProductsWorkflowService service = null)
+            : this(permissionService, service, null) { }
+
+        internal ProductsViewModel(IPermissionService permissionService, ProductsWorkflowService service, Func<bool> isCurrentSession)
         {
+            _isCurrentSession = isCurrentSession;
             _service = service ?? ProductsWorkflowService.CreateDefault();
             _permissionService = permissionService ?? CreatePermissionService();
             ApplyFiltersCommand = new AsyncRelayCommand(ApplyFiltersAsync, _ => !IsBusy, _logger);
@@ -287,13 +302,26 @@ namespace Win7POS.Wpf.Products
             ClearFiltersCommand = new AsyncRelayCommand(ClearFiltersAsync, _ => !IsBusy && HasActiveFilters, _logger);
         }
 
-        public async Task LoadAsync()
+        public Task LoadAsync()
         {
-            if (_loaded)
-                return;
+            if (!IsCurrent) return Task.CompletedTask;
+            if (!_loadTask.IsCompleted) return _loadTask;
+            if (IsBusy || (_loaded && _pageRevision == CatalogEvents.Revision)) return Task.CompletedTask;
+            return _loadTask = ReloadAsync(applyFilters: !_loaded);
+        }
 
-            await LoadCategoriesAndSearchAsync().ConfigureAwait(true);
-            _loaded = true;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _statsRequest?.Cancel();
+        }
+
+        internal async Task StopAsync()
+        {
+            Dispose();
+            try { await Task.WhenAll(_loadTask, _pageTask, _pendingStats).ConfigureAwait(true); }
+            catch (Exception ex) { _logger.LogWarning("Products read stopped.", ex); }
         }
 
         private static IPermissionService CreatePermissionService()
@@ -321,15 +349,31 @@ namespace Win7POS.Wpf.Products
             return false;
         }
 
-        private async Task LoadCategoriesAndSearchAsync()
+        private Task RefreshAsync()
+        {
+            if (!IsCurrent || IsBusy) return Task.CompletedTask;
+            return _loadTask = ReloadAsync(applyFilters: false);
+        }
+
+        private async Task ReloadAsync(bool applyFilters)
         {
             IsBusy = true;
             try
             {
+                _pageRevision = -1;
+                _statsRequest?.Cancel();
+                SetCatalogStats(null);
                 await LoadCategoriesAsync().ConfigureAwait(true);
+                if (!IsCurrent) return;
                 await LoadSuppliersAsync().ConfigureAwait(true);
-                await RefreshCatalogStatsAsync().ConfigureAwait(true);
-                await ApplyFiltersAsync().ConfigureAwait(true);
+                if (!IsCurrent) return;
+                if (applyFilters)
+                    await ApplyFiltersAsync().ConfigureAwait(true);
+                else
+                {
+                    _service.ResetProductPaging();
+                    await LoadPageAsync(1).ConfigureAwait(true);
+                }
             }
             finally
             {
@@ -341,6 +385,7 @@ namespace Win7POS.Wpf.Products
         {
             var currentId = SelectedCategory?.Id ?? 0;
             var raw = await _service.GetCategoriesAsync().ConfigureAwait(true);
+            if (!IsCurrent) return;
             Categories.Clear();
             Categories.Add(new CategoryListItem { Id = 0, Name = PosLocalization.T("products.allCategories") });
             foreach (var c in (raw ?? Enumerable.Empty<CategoryListItem>())
@@ -362,62 +407,43 @@ namespace Win7POS.Wpf.Products
             }
         }
 
-        private async Task RefreshAsync()
+        private async Task RefreshCatalogStatsAsync(long revision, CancellationTokenSource request)
         {
-            if (IsBusy) return;
-            IsBusy = true;
             try
             {
-                await LoadCategoriesAsync().ConfigureAwait(true);
-                await LoadSuppliersAsync().ConfigureAwait(true);
-                await RefreshCatalogStatsAsync().ConfigureAwait(true);
-                _service.ResetProductPaging();
-                await LoadPageAsync(1).ConfigureAwait(true);
+                var stats = await _service.GetCatalogStatsAsync(request.Token).ConfigureAwait(true);
+                if (IsCurrent && !request.IsCancellationRequested && revision == CatalogEvents.Revision)
+                    SetCatalogStats(stats);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                // The four unavailable placeholders remain visible on failure.
+                if (!request.IsCancellationRequested) _logger.LogWarning("Catalog stats refresh failed.", ex);
             }
             finally
             {
-                IsBusy = false;
-            }
-        }
-
-        private async Task RefreshCatalogStatsAsync()
-        {
-            try
-            {
-                var stats = await _service.GetCatalogStatsAsync().ConfigureAwait(true);
-                SetCatalogStats(stats);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning("Catalog stats refresh failed.", ex);
-                SetCatalogStats(null);
+                if (ReferenceEquals(_statsRequest, request)) _statsRequest = null;
+                request.Dispose();
             }
         }
 
         private void SetCatalogStats(ProductCatalogStats stats)
         {
             CatalogStatsChips.Clear();
-            if (stats == null)
-            {
-                AddStatChip("products.stats.products", null);
-                AddStatChip("products.stats.categories", null);
-                AddStatChip("products.stats.suppliers", null);
-                return;
-            }
-
-            AddStatChip("products.stats.products", stats.TotalProducts);
-            AddStatChip("products.stats.categories", stats.TotalCategories);
-            AddStatChip("products.stats.suppliers", stats.TotalSuppliers);
-            AddStatChip("products.stats.stockUnits", stats.TotalStockUnits);
+            AddStatChip("products.stats.products", stats?.TotalProducts);
+            AddStatChip("products.stats.categories", stats?.TotalCategories);
+            AddStatChip("products.stats.suppliers", stats?.TotalSuppliers);
+            AddStatChip("products.stats.stockUnits", stats?.TotalStockUnits, "#,0.############################");
         }
 
-        private void AddStatChip(string labelKey, long? value)
+        private void AddStatChip(string labelKey, decimal? value, string format = "N0")
         {
             CatalogStatsChips.Add(new ProductCatalogStatChip
             {
                 Label = PosLocalization.T(labelKey),
                 Value = value.HasValue
-                    ? value.Value.ToString("N0", CultureInfo.CurrentCulture)
+                    ? value.Value.ToString(format, CultureInfo.CurrentCulture)
                     : PosLocalization.T("common.unavailableShort")
             });
         }
@@ -426,6 +452,7 @@ namespace Win7POS.Wpf.Products
         {
             var currentId = SelectedSupplier?.Id ?? 0;
             var raw = await _service.GetSuppliersAsync().ConfigureAwait(true);
+            if (!IsCurrent) return;
             Suppliers.Clear();
             Suppliers.Add(new SupplierListItem { Id = 0, Name = PosLocalization.T("products.allSuppliers") });
             foreach (var s in (raw ?? Enumerable.Empty<SupplierListItem>())
@@ -667,9 +694,13 @@ namespace Win7POS.Wpf.Products
             return (name ?? string.Empty).IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private async Task LoadPageAsync(int targetPage)
+        private Task LoadPageAsync(int targetPage) => _pageTask = LoadPageCoreAsync(targetPage);
+
+        private async Task LoadPageCoreAsync(int targetPage)
         {
-            IsBusy = true;
+            if (!IsCurrent) return;
+            var wasBusy = IsBusy;
+            if (!wasBusy) IsBusy = true;
             try
             {
                 var categoryId = _appliedCategoryId;
@@ -682,28 +713,21 @@ namespace Win7POS.Wpf.Products
                     categoryId,
                     supplierId).ConfigureAwait(true);
 
-                Items.Clear();
-                foreach (var p in page.Items)
+                if (!IsCurrent) return;
+                if (page.CatalogRevision != CatalogEvents.Revision)
+                    throw new InvalidOperationException("Catalog changed before publishing the product page.");
+
+                _rows.Replace(page.Items);
+                if (_pageRevision != page.CatalogRevision)
                 {
-                    Items.Add(new ProductDetailsRow
-                    {
-                        Id = p.Id,
-                        Barcode = p.Barcode ?? string.Empty,
-                        Name = p.Name ?? string.Empty,
-                        UnitPrice = p.UnitPrice,
-                        ArticleCode = p.ArticleCode ?? string.Empty,
-                        Name2 = p.Name2 ?? string.Empty,
-                        PurchasePrice = p.PurchasePrice,
-                        StockQty = p.StockQty,
-                        SupplierId = p.SupplierId,
-                        SupplierName = p.SupplierName ?? string.Empty,
-                        CategoryId = p.CategoryId,
-                        CategoryName = p.CategoryName ?? string.Empty,
-                        RemoteProductId = p.RemoteProductId,
-                        PrimaryImageVersionId = p.PrimaryImageVersionId,
-                        PrimaryImageUpdatedAt = p.PrimaryImageUpdatedAt
-                    });
+                    _statsRequest?.Cancel();
+                    if (_pageRevision >= 0) SetCatalogStats(null);
+                    _pageRevision = page.CatalogRevision;
+                    _statsRequest = new CancellationTokenSource();
+                    CatalogStatsTask = RefreshCatalogStatsAsync(_pageRevision, _statsRequest);
+                    _pendingStats = _pendingStats.IsCompleted ? CatalogStatsTask : Task.WhenAll(_pendingStats, CatalogStatsTask);
                 }
+                _loaded = true;
                 TotalCount = page.TotalCount;
                 PageIndex = page.PageIndex;
                 SelectedProduct = selectedId.HasValue
@@ -722,7 +746,7 @@ namespace Win7POS.Wpf.Products
             }
             finally
             {
-                IsBusy = false;
+                if (!wasBusy) IsBusy = false;
             }
         }
 
@@ -977,6 +1001,21 @@ namespace Win7POS.Wpf.Products
         public event PropertyChangedEventHandler PropertyChanged;
         private void OnPropertyChanged([CallerMemberName] string name = null)
             => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
+        private sealed class ProductRows : ObservableCollection<ProductDetailsRow>
+        {
+            // Keep the bound collection and its view, but notify the grid only once per page.
+            public void Replace(System.Collections.Generic.IReadOnlyList<ProductDetailsRow> page)
+            {
+                CheckReentrancy();
+                Items.Clear();
+                foreach (var row in page) Items.Add(row);
+                OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+                OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+                OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(
+                    System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+            }
+        }
 
         public sealed class ProductCatalogStatChip
         {
