@@ -67,6 +67,7 @@ namespace Win7POS.Wpf
         private bool _productsDataContextRecoveryMode;
         private bool _productsDataContextLeaseFreeLocalRecovery;
         private IOperatorSession _productsDataContextSession;
+        private Task _productsDrain = Task.CompletedTask;
         private PosView PosViewControl;
         private Action<bool> _activePaymentCleanup;
         private CustomerDisplayManager _customerDisplayManager;
@@ -230,6 +231,8 @@ namespace Win7POS.Wpf
                 _syncStatusTimer?.Stop();
                 _networkStatusTimer?.Stop();
                 _shellLifetime.Cancel();
+                ClearProductsViewModel();
+                await _productsDrain.ConfigureAwait(true);
                 if (_startupCoordinator != null) await _startupCoordinator.StopAsync().ConfigureAwait(true);
                 await _catalogPublicationTask.ConfigureAwait(true);
                 await _shellReadinessTask.ConfigureAwait(true);
@@ -294,6 +297,7 @@ namespace Win7POS.Wpf
             if (_cleanupCompleted) return;
             _cleanupCompleted = true;
             _shellLifetime.Cancel();
+            ClearProductsViewModel();
             SettingsRepository.SettingsChanged -= OnSettingsCommitted;
             CatalogEvents.CatalogPublished -= OnCatalogPublished;
             try { Application.Current.SessionEnding -= OnApplicationSessionEnding; } catch { }
@@ -811,6 +815,8 @@ namespace Win7POS.Wpf
             {
                 var products = EnsureProductsViewModel(session);
                 await products.LoadAsync().ConfigureAwait(true);
+                if (!products.IsCurrent || !ReferenceEquals(ProductsViewControl.DataContext, products) ||
+                    !HasCurrentPermission(PermissionCodes.CatalogView)) return;
                 CurrentMenuKey = "Prodotti";
                 MainTabControl.SelectedItem = ProductsTab;
             }
@@ -1768,6 +1774,7 @@ namespace Win7POS.Wpf
                   session.CurrentUser.PermissionCodes?.Contains(PermissionCodes.CatalogView) == true;
 
             var productsAuthorizationChanged =
+                (ProductsViewControl?.DataContext is ProductsViewModel productsVm && !productsVm.IsCurrent) ||
                 !ReferenceEquals(_productsDataContextSession, session) ||
                 !string.Equals(
                     _productsDataContextOperatorUsername ?? "",
@@ -1809,18 +1816,16 @@ namespace Win7POS.Wpf
                 CurrentMenuKey = IsRecoveryMode ? "Settings" : "Pos";
             }
 
-            if (IsRecoveryMode)
+            if (hasCatalogView && (IsRecoveryMode || MainTabControl?.SelectedItem == ProductsTab) &&
+                ProductsViewControl?.DataContext == null && !_shellLifetime.IsCancellationRequested)
             {
-                if (hasCatalogView && ProductsViewControl?.DataContext == null)
-                {
-                    var products = EnsureProductsViewModel(session);
-                    _ = LoadRecoveryProductsAsync(products);
-                }
-                ClampRecoveryTabSelection();
+                var products = EnsureProductsViewModel(session);
+                _ = LoadSessionProductsAsync(products);
             }
+            if (IsRecoveryMode) ClampRecoveryTabSelection();
         }
 
-        private async Task LoadRecoveryProductsAsync(ProductsViewModel products)
+        private async Task LoadSessionProductsAsync(ProductsViewModel products)
         {
             try
             {
@@ -1828,7 +1833,7 @@ namespace Win7POS.Wpf
             }
             catch (Exception ex)
             {
-                _logger.LogWarning("category=pos.recovery products=load_failed", ex);
+                _logger.LogWarning("category=products session=load_failed", ex);
             }
         }
 
@@ -2146,6 +2151,8 @@ namespace Win7POS.Wpf
             {
                 var vm = EnsureProductsViewModel(session);
                 await vm.LoadAsync().ConfigureAwait(true);
+                if (!vm.IsCurrent || !ReferenceEquals(ProductsViewControl.DataContext, vm) ||
+                    !HasCurrentPermission(PermissionCodes.CatalogView)) return;
                 CurrentMenuKey = "Prodotti";
                 MainTabControl.SelectedItem = ProductsTab;
                 SetSideMenuOpen(false);
@@ -2166,6 +2173,7 @@ namespace Win7POS.Wpf
             var currentUsername = session?.CurrentUser?.Username ?? "";
             var leaseFreeLocalRecovery = HasLeaseFreeLocalRecoveryAccess();
             if (ProductsViewControl?.DataContext is ProductsViewModel existing &&
+                existing.IsCurrent &&
                 ReferenceEquals(_productsDataContextSession, session) &&
                 string.Equals(_productsDataContextOperatorUsername ?? "", currentUsername, StringComparison.OrdinalIgnoreCase) &&
                 _productsDataContextRecoveryMode == IsRecoveryMode &&
@@ -2181,7 +2189,14 @@ namespace Win7POS.Wpf
                     ? (IPermissionService)new LocalRecoveryPermissionService(session)
                     : new PermissionService(session);
             }
-            var vm = new ProductsViewModel(permissionService);
+            var authorityVersion = (session as OperatorSession)?.CurrentOperatorAuthorityVersion;
+            var shopId = _workstationShopId;
+            var vm = new ProductsViewModel(permissionService, null, () =>
+                !_shellLifetime.IsCancellationRequested &&
+                ReferenceEquals(session, OperatorSessionHolder.Current) &&
+                authorityVersion == (session as OperatorSession)?.CurrentOperatorAuthorityVersion &&
+                string.Equals(shopId, _workstationShopId, StringComparison.OrdinalIgnoreCase));
+            ClearProductsViewModel();
             ProductsViewControl.DataContext = vm;
             _productsDataContextOperatorUsername = currentUsername;
             _productsDataContextRecoveryMode = IsRecoveryMode;
@@ -2192,6 +2207,11 @@ namespace Win7POS.Wpf
 
         private void ClearProductsViewModel()
         {
+            if (ProductsViewControl?.DataContext is ProductsViewModel products)
+            {
+                var stop = products.StopAsync();
+                _productsDrain = _productsDrain.IsCompleted ? stop : Task.WhenAll(_productsDrain, stop);
+            }
             if (ProductsViewControl != null)
                 ProductsViewControl.DataContext = null;
             _productsDataContextOperatorUsername = null;
@@ -2212,6 +2232,7 @@ namespace Win7POS.Wpf
             {
                 // A different shop owns a different cart/report context. Ordinary
                 // refresh and same-shop operator changes retain their existing VM.
+                ClearProductsViewModel();
                 _customerDisplayManager?.Attach(null);
                 (PosViewControl.DataContext as PosViewModel)?.Dispose();
                 PosTabHost.Children.Remove(PosViewControl);

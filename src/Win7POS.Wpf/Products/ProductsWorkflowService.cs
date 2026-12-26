@@ -32,18 +32,23 @@ namespace Win7POS.Wpf.Products
         private readonly AuditLogRepository _audit = new AuditLogRepository();
         private readonly PosDbOptions _options;
         private readonly ProductPagingCoordinator _paging = new ProductPagingCoordinator(maximumAnchors: 32);
-        private readonly SemaphoreSlim _pagingGate = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _pagingGate;
+        private readonly Func<CancellationToken, Task<ProductCatalogStats>> _readStats;
 
         public static ProductsWorkflowService CreateDefault()
         {
             return new ProductsWorkflowService();
         }
 
-        public ProductsWorkflowService()
+        public ProductsWorkflowService() : this(new SemaphoreSlim(1, 1), null) { }
+
+        internal ProductsWorkflowService(SemaphoreSlim pagingGate, Func<CancellationToken, Task<ProductCatalogStats>> readStats)
         {
+            _pagingGate = pagingGate ?? throw new ArgumentNullException(nameof(pagingGate));
             _options = PosDbOptions.Default();
             var factory = new SqliteConnectionFactory(_options);
             _products = new ProductRepository(factory);
+            _readStats = readStats ?? _products.GetCatalogStatsAsync;
             _categories = new CategoryRepository(factory);
             _suppliers = new SupplierRepository(factory);
         }
@@ -63,10 +68,10 @@ namespace Win7POS.Wpf.Products
             return _products.CountDetailsAsync(query, categoryId, supplierId);
         }
 
-        public Task<ProductCatalogStats> GetCatalogStatsAsync()
-        {
-            return _products.GetCatalogStatsAsync();
-        }
+        public Task<ProductCatalogStats> GetCatalogStatsAsync() => GetCatalogStatsAsync(CancellationToken.None);
+
+        internal Task<ProductCatalogStats> GetCatalogStatsAsync(CancellationToken cancellationToken) =>
+            Task.Run(() => _readStats(cancellationToken), cancellationToken);
 
         public async Task<ProductPageResult> LoadDetailsPageAsync(
             string query,
@@ -170,8 +175,8 @@ namespace Win7POS.Wpf.Products
             return _products.GetDetailsByBarcodeAsync(barcode ?? string.Empty);
         }
 
-        public Task<IReadOnlyList<CategoryListItem>> GetCategoriesAsync() => _categories.ListAllAsync();
-        public Task<IReadOnlyList<SupplierListItem>> GetSuppliersAsync() => _suppliers.ListAllAsync();
+        public Task<IReadOnlyList<CategoryListItem>> GetCategoriesAsync() => Task.Run(() => _categories.ListAllAsync());
+        public Task<IReadOnlyList<SupplierListItem>> GetSuppliersAsync() => Task.Run(() => _suppliers.ListAllAsync());
 
         public async Task UpdateAsync(long productId, string name, long priceMinor)
         {
