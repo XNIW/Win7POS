@@ -113,8 +113,11 @@ namespace Win7POS.Core.Pos
         public IReadOnlyList<PosLine> Lines => _lines;
         public long Total => _lines.Sum(x => x.LineTotal);
 
-        public async Task AddByBarcodeAsync(string barcode)
+        public Task AddByBarcodeAsync(string barcode) => AddByBarcodeAsync(barcode, null);
+
+        internal async Task AddByBarcodeAsync(string barcode, int? absoluteQuantity)
         {
+            if (absoluteQuantity <= 0) throw new PosException(PosErrorCode.InvalidQuantity);
             var code = (barcode ?? "").Trim();
             if (code.Length == 0) return;
             if (DiscountKeys.IsReservedPrefix(code))
@@ -126,18 +129,19 @@ namespace Win7POS.Core.Pos
             var existing = _lines.FirstOrDefault(x => x.Barcode == product.Barcode && !DiscountKeys.IsDiscount(x.Barcode));
             if (existing != null)
             {
-                SetQuantity(existing.Barcode, checked(existing.Quantity + 1));
+                SetQuantity(existing.Barcode, absoluteQuantity ?? checked(existing.Quantity + 1));
                 return;
             }
 
-            ValidateItemChange(null, product.UnitPrice, 1);
+            var quantity = absoluteQuantity ?? 1;
+            ValidateItemChange(null, product.UnitPrice, quantity);
             _lines.Add(new PosLine
             {
                 ProductId = product.Id,
                 Barcode = product.Barcode,
                 Name = product.Name,
                 UnitPrice = product.UnitPrice,
-                Quantity = 1
+                Quantity = quantity
             });
             RecalcDiscounts();
         }
@@ -366,8 +370,12 @@ namespace Win7POS.Core.Pos
                     total = checked(total + line.LineTotal);
         }
 
-        public Task AddManualPriceAsync(long unitPriceMinor, string name = null)
+        public Task AddManualPriceAsync(long unitPriceMinor, string name = null) =>
+            AddManualPriceAsync(unitPriceMinor, name, null);
+
+        internal Task AddManualPriceAsync(long unitPriceMinor, string name, int? absoluteQuantity)
         {
+            if (absoluteQuantity <= 0) throw new PosException(PosErrorCode.InvalidQuantity);
             if (unitPriceMinor <= 0)
                 throw new PosException(PosErrorCode.InvalidPrice, unitPriceMinor.ToString());
 
@@ -375,11 +383,12 @@ namespace Win7POS.Core.Pos
             var existing = _lines.FirstOrDefault(x => x.Barcode == pseudo);
             if (existing != null)
             {
-                SetQuantity(existing.Barcode, checked(existing.Quantity + 1));
+                SetQuantity(existing.Barcode, absoluteQuantity ?? checked(existing.Quantity + 1));
                 return Task.CompletedTask;
             }
 
-            ValidateItemChange(null, unitPriceMinor, 1);
+            var quantity = absoluteQuantity ?? 1;
+            ValidateItemChange(null, unitPriceMinor, quantity);
             _lines.Add(new PosLine
             {
                 ProductId = null,
@@ -387,7 +396,7 @@ namespace Win7POS.Core.Pos
                 ManualPriceEvidence = new ManualSaleLineEvidence(unitPriceMinor),
                 Name = name ?? "Senza codice",
                 UnitPrice = unitPriceMinor,
-                Quantity = 1
+                Quantity = quantity
             });
             RecalcDiscounts();
             return Task.CompletedTask;
