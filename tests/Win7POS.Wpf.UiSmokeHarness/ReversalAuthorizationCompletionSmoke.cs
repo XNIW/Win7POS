@@ -14,6 +14,7 @@ using Win7POS.Data.Repositories;
 using Win7POS.Wpf.Infrastructure.Security;
 using Win7POS.Wpf.Pos;
 using Win7POS.Wpf.Pos.Online;
+using Win7POS.Wpf.Products;
 
 namespace Win7POS.Wpf.UiSmokeHarness
 {
@@ -136,8 +137,20 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     {
                         PermissionCodes.PosPay, PermissionCodes.PosRefund, PermissionCodes.PosVoidSale
                     };
+                using var products = new ProductsViewModel { SearchText = fixture.Barcode };
+                await products.LoadAsync();
+                await products.CatalogStatsTask;
+                Require(products.Items.Single(x => x.Barcode == fixture.Barcode).StockQty == 9, "incorrect pre-reversal stock");
                 var grant = fixture.Approve(isVoid, useOverride);
                 var result = await fixture.Service.CreateRefundAsync(fixture.Request(isVoid), true, false, fixture.Operator, grant);
+                await products.LoadAsync();
+                await products.CatalogStatsTask;
+                Require(products.Items.Single(x => x.Barcode == fixture.Barcode).StockQty == 10, "Products retained pre-reversal stock");
+                var secondGrant = fixture.Approve(isVoid, useOverride);
+                var denied = false;
+                try { await fixture.Service.CreateRefundAsync(fixture.Request(isVoid), true, false, fixture.Operator, secondGrant); }
+                catch (InvalidOperationException) { denied = true; }
+                Require(denied, "a second reversal was accepted");
                 using (var connection = fixture.Factory.Open())
                 {
                     Require(connection.ExecuteScalar<long>("SELECT stock_qty FROM product_meta WHERE barcode=@barcode", new { barcode = fixture.Barcode }) == 10,

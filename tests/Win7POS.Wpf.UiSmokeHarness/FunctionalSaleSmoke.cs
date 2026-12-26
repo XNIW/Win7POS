@@ -10,6 +10,7 @@ using Win7POS.Data.Repositories;
 using Win7POS.Wpf.Infrastructure.Security;
 using Win7POS.Wpf.Pos;
 using Win7POS.Wpf.Pos.Online;
+using Win7POS.Wpf.Products;
 
 namespace Win7POS.Wpf.UiSmokeHarness
 {
@@ -37,6 +38,10 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await new ProductRepository(factory).UpsertAsync(new Product { Barcode = "SALE", Name = "Synthetic sale item", UnitPrice = 1000 }, ProductWriteOrigin.TestFixture);
             using (var conn = factory.Open()) conn.Execute("INSERT INTO product_meta(barcode,stock_qty) VALUES('SALE',10)");
             await CheckScannerQuantitiesAsync(op);
+            using var products = new ProductsViewModel { SearchText = "SALE" };
+            await products.LoadAsync();
+            await products.CatalogStatsTask;
+            FunctionalCompletionSmoke.Require(products.Items.Single(x => x.Barcode == "SALE").StockQty == 10, "starting stock mismatch");
             var service = new PosWorkflowService();
             await service.AddByBarcodeAsync("SALE");
             await service.ApplyLineDiscountByFinalPriceAsync("SALE", 650);
@@ -53,6 +58,9 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 conn.Execute("DROP TRIGGER held_sale_fail");
             }
             var completed = await service.CompleteSaleAsync(new PosPaymentInfo { CashAmountMinor = 650 }, op);
+            await products.LoadAsync();
+            await products.CatalogStatsTask;
+            FunctionalCompletionSmoke.Require(products.Items.Single(x => x.Barcode == "SALE").StockQty == 9, "Products re-entry retained pre-sale stock");
             FunctionalCompletionSmoke.Require(completed.TotalMinor == 650 && completed.Receipt42.Contains("650"), "sale/receipt amount mismatch");
             var restart = new PosWorkflowService();
             FunctionalCompletionSmoke.Require((await restart.GetHeldCartsAsync()).Count == 0, "restart re-exposed consumed hold");

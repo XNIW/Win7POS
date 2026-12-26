@@ -1343,11 +1343,19 @@ namespace Win7POS.Wpf.Pos
                             _pendingSaleAttempt = saleAttempt;
                             createdSaleAttempt = true;
                         }
-                        saleId = await _sales.InsertAuthorizedSaleAsync(
-                                sale,
-                                saleLines,
-                                authorizationCommitGuard)
-                            .ConfigureAwait(false);
+                        try
+                        {
+                            saleId = await _sales.InsertAuthorizedSaleAsync(
+                                    sale,
+                                    saleLines,
+                                    authorizationCommitGuard)
+                                .ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            // A lost response can follow a committed stock movement.
+                            CatalogEvents.AdvanceRevision();
+                        }
                         if (ReferenceEquals(
                                 _pendingSaleAttempt,
                                 saleAttempt))
@@ -1621,6 +1629,7 @@ namespace Win7POS.Wpf.Pos
                                 ("lines", refundLines.Count.ToString())
                             });
                         }, authorizationUse.CommitGuard).ConfigureAwait(false);
+                    CatalogEvents.AdvanceRevision();
                 }
 
                 var completed = new SaleCompleted(refundSale, refundLines);

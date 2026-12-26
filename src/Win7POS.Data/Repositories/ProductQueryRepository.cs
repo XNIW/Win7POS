@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using Win7POS.Core.Models;
@@ -154,7 +155,7 @@ SELECT
   COALESCE(m.article_code, '') AS ArticleCode,
   COALESCE(m.name2, '') AS Name2,
   COALESCE(m.purchase_price, 0) AS PurchasePrice,
-  COALESCE(m.stock_qty, 0) AS StockQty,
+  CAST(COALESCE(m.stock_qty, 0) AS REAL) AS StockQty,
   m.supplier_id AS SupplierId,
   COALESCE(m.supplier_name, '') AS SupplierName,
   m.category_id AS CategoryId,
@@ -213,19 +214,32 @@ LEFT JOIN product_meta m ON m.barcode = p.barcode
             return await conn.ExecuteScalarAsync<int>(sql, new { q, like, categoryId = categoryId ?? 0, supplierId = supplierId ?? 0 }).ConfigureAwait(false);
         }
 
-        internal async Task<ProductCatalogStats> GetCatalogStatsAsync()
+        internal async Task<ProductCatalogStats> GetCatalogStatsAsync(CancellationToken cancellationToken = default)
         {
-            using var conn = _factory.Open();
+            using var conn = await _factory.OpenAsync(cancellationToken).ConfigureAwait(false);
+            var productStats = new ProductCatalogStats();
             SqliteWorkMetrics.ProductCommand();
-            var productStats = await conn.QuerySingleAsync<ProductCatalogStats>(@"
-SELECT
-  COUNT(1) AS TotalProducts,
-  COALESCE(SUM(COALESCE(m.stock_qty, 0)), 0) AS TotalStockUnits,
-  COALESCE(SUM(CASE WHEN COALESCE(m.stock_qty, 0) <= 0 THEN 1 ELSE 0 END), 0) AS ZeroStockProducts
+            // SQLite SUM promotes mixed INTEGER/REAL stock to double. Converting that sum
+            // to decimal loses small fractions on large catalogs. Stream one scalar per
+            // active product and convert before adding, just like individual stock reads.
+            using (var command = conn.CreateCommand())
+            {
+                command.CommandText = @"
+SELECT COALESCE(m.stock_qty, 0)
 FROM products p
 LEFT JOIN product_meta m ON m.barcode = p.barcode
-WHERE COALESCE(p.is_active, 1) = 1").ConfigureAwait(false);
-
+WHERE COALESCE(p.is_active, 1) = 1";
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var quantity = Convert.ToDecimal(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
+                    productStats.TotalProducts++;
+                    productStats.TotalStockUnits += quantity;
+                    if (quantity <= 0) productStats.ZeroStockProducts++;
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
             SqliteWorkMetrics.ProductCommand();
 
             productStats.TotalCategories = await conn.ExecuteScalarAsync<int>(
@@ -238,6 +252,7 @@ WHERE COALESCE(p.is_active, 1) = 1").ConfigureAwait(false);
 
             if (productStats.TotalCategories == 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 SqliteWorkMetrics.ProductCommand();
                 productStats.TotalCategories = await conn.ExecuteScalarAsync<int>(@"
 SELECT COUNT(1)
@@ -252,6 +267,7 @@ FROM (
 
             if (productStats.TotalSuppliers == 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 SqliteWorkMetrics.ProductCommand();
                 productStats.TotalSuppliers = await conn.ExecuteScalarAsync<int>(@"
 SELECT COUNT(1)
@@ -328,7 +344,7 @@ SELECT
   COALESCE(m.article_code, '') AS ArticleCode,
   COALESCE(m.name2, '') AS Name2,
   COALESCE(m.purchase_price, 0) AS PurchasePrice,
-  COALESCE(m.stock_qty, 0) AS StockQty,
+  CAST(COALESCE(m.stock_qty, 0) AS REAL) AS StockQty,
   m.supplier_id AS SupplierId,
   COALESCE(m.supplier_name, '') AS SupplierName,
   m.category_id AS CategoryId,
@@ -424,7 +440,7 @@ SELECT
   COALESCE(m.article_code, '') AS ArticleCode,
   COALESCE(m.name2, '') AS Name2,
   COALESCE(m.purchase_price, 0) AS PurchasePrice,
-  COALESCE(m.stock_qty, 0) AS StockQty,
+  CAST(COALESCE(m.stock_qty, 0) AS REAL) AS StockQty,
   m.supplier_id AS SupplierId,
   COALESCE(m.supplier_name, '') AS SupplierName,
   m.category_id AS CategoryId,
@@ -454,7 +470,7 @@ SELECT
   COALESCE(m.article_code, '') AS ArticleCode,
   COALESCE(m.name2, '') AS Name2,
   COALESCE(m.purchase_price, 0) AS PurchasePrice,
-  COALESCE(m.stock_qty, 0) AS StockQty,
+  CAST(COALESCE(m.stock_qty, 0) AS REAL) AS StockQty,
   m.supplier_id AS SupplierId,
   COALESCE(m.supplier_name, '') AS SupplierName,
   m.category_id AS CategoryId,
@@ -495,7 +511,7 @@ SELECT p.id AS Id, p.barcode AS Barcode, p.name AS Name, p.unitPrice AS UnitPric
   COALESCE(p.is_active, 1) AS IsActive,
   CASE WHEN m.barcode IS NULL THEN 0 ELSE 1 END AS HasMeta,
   COALESCE(m.article_code, '') AS ArticleCode, COALESCE(m.name2, '') AS Name2,
-  COALESCE(m.purchase_price, 0) AS PurchasePrice, COALESCE(m.stock_qty, 0) AS StockQty,
+  COALESCE(m.purchase_price, 0) AS PurchasePrice, CAST(COALESCE(m.stock_qty, 0) AS REAL) AS StockQty,
   m.supplier_id AS SupplierId, COALESCE(m.supplier_name, '') AS SupplierName,
   m.category_id AS CategoryId, COALESCE(m.category_name, '') AS CategoryName,
   p.remote_product_id AS RemoteProductId,
@@ -538,7 +554,7 @@ SELECT p.id AS Id, p.barcode AS Barcode, p.name AS Name, p.unitPrice AS UnitPric
   COALESCE(p.is_active, 1) AS IsActive,
   CASE WHEN m.barcode IS NULL THEN 0 ELSE 1 END AS HasMeta,
   COALESCE(m.article_code, '') AS ArticleCode, COALESCE(m.name2, '') AS Name2,
-  COALESCE(m.purchase_price, 0) AS PurchasePrice, COALESCE(m.stock_qty, 0) AS StockQty,
+  COALESCE(m.purchase_price, 0) AS PurchasePrice, CAST(COALESCE(m.stock_qty, 0) AS REAL) AS StockQty,
   m.supplier_id AS SupplierId, COALESCE(m.supplier_name, '') AS SupplierName,
   m.category_id AS CategoryId, COALESCE(m.category_name, '') AS CategoryName,
   p.remote_product_id AS RemoteProductId,
