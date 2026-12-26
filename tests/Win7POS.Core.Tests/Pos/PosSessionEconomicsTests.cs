@@ -15,6 +15,32 @@ public sealed class PosSessionEconomicsTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AbsoluteScanQuantity_ValidatesBeforeChangingLinesOrDiscounts(bool manual)
+    {
+        var session = new PosSession(new Lookup());
+        Task AddAsync(int qty) => manual
+            ? session.AddManualPriceAsync(1000, null, qty)
+            : session.AddByBarcodeAsync("A", qty);
+
+        await Assert.ThrowsExactlyAsync<PosException>(() => AddAsync(100001));
+        Assert.AreEqual(0, session.Lines.Count);
+        await AddAsync(100000);
+        session.ApplyCartDiscountPercent(10);
+        var key = session.Lines[0].LineKey;
+        foreach (var invalid in new[] { -1, 0, 100001 })
+        {
+            await Assert.ThrowsExactlyAsync<PosException>(() => AddAsync(invalid));
+            Assert.AreEqual(90000000L, session.Total);
+            Assert.AreEqual(100000, session.Lines[0].Quantity);
+        }
+        await AddAsync(2);
+        Assert.AreEqual(key, session.Lines[0].LineKey);
+        Assert.AreEqual(1800L, session.Total);
+    }
+
+    [TestMethod]
     [DataRow("new")]
     [DataRow("existing")]
     [DataRow("manual")]

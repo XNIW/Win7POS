@@ -1013,7 +1013,9 @@ namespace Win7POS.Wpf.Pos
             }
         }
 
-        public async Task<PosWorkflowSnapshot> AddByBarcodeAsync(string barcode)
+        public Task<PosWorkflowSnapshot> AddByBarcodeAsync(string barcode) => AddByBarcodeAsync(barcode, null);
+
+        internal async Task<PosWorkflowSnapshot> AddByBarcodeAsync(string barcode, int? absoluteQuantity)
         {
             DemandHistoricalCartAvailable();
             var measurement = PosScanMeasurement.Current;
@@ -1032,7 +1034,7 @@ namespace Win7POS.Wpf.Pos
                     var code = (barcode ?? string.Empty).Trim();
                     _logger.LogInfo("POS add barcode: " + code);
                     using (PosScanMeasurement.Measure("product_lookup_update"))
-                        await _session.AddByBarcodeAsync(code).ConfigureAwait(false);
+                        await _session.AddByBarcodeAsync(code, absoluteQuantity).ConfigureAwait(false);
                     InvalidatePendingSaleAttemptIfCartChanged();
                     return await BuildSnapshotAsync(PosLocalization.T("pos.status.itemAdded"));
                 }).ConfigureAwait(false);
@@ -1049,7 +1051,9 @@ namespace Win7POS.Wpf.Pos
             }
         }
 
-        public async Task<PosWorkflowSnapshot> AddManualPriceAsync(int unitPriceMinor)
+        public Task<PosWorkflowSnapshot> AddManualPriceAsync(int unitPriceMinor) => AddManualPriceAsync(unitPriceMinor, null);
+
+        internal async Task<PosWorkflowSnapshot> AddManualPriceAsync(int unitPriceMinor, int? absoluteQuantity)
         {
             DemandHistoricalCartAvailable();
             await _gate.WaitAsync().ConfigureAwait(false);
@@ -1061,7 +1065,7 @@ namespace Win7POS.Wpf.Pos
                 {
                     await ReconcilePendingSaleBeforeCartChangeNoLockAsync(true).ConfigureAwait(false);
                     _logger.LogInfo("POS add manual price: " + unitPriceMinor);
-                    await _session.AddManualPriceAsync(unitPriceMinor).ConfigureAwait(false);
+                    await _session.AddManualPriceAsync(unitPriceMinor, null, absoluteQuantity).ConfigureAwait(false);
                     InvalidatePendingSaleAttemptIfCartChanged();
                     return await BuildSnapshotAsync(PosLocalization.T("pos.status.manualItemAdded"));
                 }).ConfigureAwait(false);

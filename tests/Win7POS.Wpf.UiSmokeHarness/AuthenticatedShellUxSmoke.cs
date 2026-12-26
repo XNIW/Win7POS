@@ -117,7 +117,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                                 check("ready_login_no_historical_popup", shell.IsVisible && session.IsLoggedIn && !login.IsVisible &&
                                     !shell.OwnedWindows.OfType<HistoricalOnboardingDialog>().Any() && ShellField<bool>(shell, "_shellCanSell"));
                                 await VerifyShellScannerAndReturnAsync(shell, check, deadline.Token, "ready_login");
-                                await VerifyShellPaymentAsync(shell, factory, check, deadline.Token);
+                                await VerifyShellPaymentAsync(shell, factory, check, deadline.Token,
+                                    phase: reopen == 2 ? "card" : "mixed");
                                 if(reopen==2) await VerifyPublishedSnapshotContinuityAsync(shell,factory,server,clock,check,deadline.Token,data);
                                 else check("restart_after_cancelled_catalog_preserves_committed_data",commercialBefore[0]>=2 && ReadShellCommercialCounts(factory)[0]==commercialBefore[0]+1);
                                 continue;
@@ -342,7 +343,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 selected==0&&sameModel&&sameCart&&focused&&sameInitialization);
         }
         private static async Task VerifyShellPaymentAsync(MainWindow shell, SqliteConnectionFactory factory,
-            CatalogRetryUiCheck check, CancellationToken token, string stockBarcode="LOOP-REMOTE", string phase="ready")
+            CatalogRetryUiCheck check, CancellationToken token, string stockBarcode="LOOP-REMOTE", string phase="cash")
         {
             var pos = (PosViewModel)ShellField<PosView>(shell, "PosViewControl").DataContext;
             var workflow = ShellField<PosWorkflowService>(shell, "_reportService");
@@ -368,13 +369,32 @@ namespace Win7POS.Wpf.UiSmokeHarness
             check("ready_payment_uses_real_main_surface_"+phase, payment.IsValid && payment.ConfirmCommand.CanExecute(null) &&
                 payment.CashAmountMinor == total && payment.CardAmountMinor == 0 && shell.IsVisible);
             var saleCode = payment.SaleCode;
-            payment.ConfirmCommand.Execute(null);
+            var cash = total;
+            if (phase == "card" || phase == "mixed")
+            {
+                cash = phase == "card" ? 0 : 500;
+                if (phase == "card") payment.PayAllCardCommand.Execute(null);
+                else
+                {
+                    payment.CashReceived = cash.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    payment.CardAmount = (total - cash).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                check("valid_payment_split_" + phase, payment.IsValid && payment.CashAmountMinor == cash &&
+                    payment.CardAmountMinor == total - cash && total > cash);
+                var source = PresentationSource.FromVisual(paymentView);
+                for (var i = 0; i < 2; i++)
+                    paymentView.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Enter)
+                        { RoutedEvent = Keyboard.KeyDownEvent });
+            }
+            else payment.ConfirmCommand.Execute(null);
             await WaitCatalogRetryUiAsync(() => paymentView.DataContext == null && pos.ItemsCount == 0 &&
                 !pos.IsPaymentCommitInProgress && !string.IsNullOrWhiteSpace(pos.ReceiptPreview), token);
             var receipt = await workflow.GetLastReceiptPreviewAsync(pos.UseReceipt42);
             using (var connection = factory.Open())
                 check("ready_main_sale_receipt_and_inventory_commit_once_"+phase,
                     connection.ExecuteScalar<long>("SELECT COUNT(*) FROM sales") == before[0]+1 &&
+                    connection.ExecuteScalar<long>("SELECT COUNT(*) FROM sales WHERE code=@saleCode AND paidCash=@cash AND paidCard=@card",
+                        new { saleCode, cash, card = total - cash }) == 1 &&
                     connection.ExecuteScalar<long>("SELECT COUNT(*) FROM sales_sync_outbox") == before[3]+1 &&
                     connection.ExecuteScalar<long>("SELECT SUM(lineTotal) FROM sale_lines WHERE saleId=(SELECT id FROM sales WHERE code=@code)",new{code=saleCode}) == total &&
                     connection.ExecuteScalar<decimal>("SELECT stock_qty FROM product_meta WHERE barcode=@barcode",new{barcode=stockBarcode}) == stock - stockQuantity &&

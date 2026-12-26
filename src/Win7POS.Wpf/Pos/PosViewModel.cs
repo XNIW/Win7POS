@@ -656,15 +656,15 @@ namespace Win7POS.Wpf.Pos
                     return;
                 }
 
-                var inputQty = PendingInputQuantity.GetValueOrDefault(1);
+                // An armed 1 is a normal scan. An explicit prefix (including 1*) sets the line quantity.
+                var inputQty = PendingInputQuantity > 1 ? PendingInputQuantity : null;
 
                 if (TryParseQuantityPrefix(input, out var qty, out var barcodePart))
                 {
                     IsBusy = true;
                     try
                     {
-                        await _service.AddByBarcodeAsync(barcodePart).ConfigureAwait(true);
-                        var snapshot = await _service.SetQtyAsync(barcodePart, qty).ConfigureAwait(true);
+                        var snapshot = await _service.AddByBarcodeAsync(barcodePart, qty).ConfigureAwait(true);
                         ApplySnapshot(snapshot, barcodePart);
                         SetStatus(PosLocalization.Current.Format("pos.status.added", barcodePart, qty), PosNoticeSeverity.Success);
                         PendingInputQuantity = null;
@@ -690,14 +690,12 @@ namespace Win7POS.Wpf.Pos
                     try
                     {
                         var manualKey = DiscountKeys.ManualPrefix + priceMinor;
-                        var snapshot = await _service.AddManualPriceAsync(priceMinor).ConfigureAwait(true);
-                        if (PendingInputQuantity.HasValue && inputQty > 1)
-                        snapshot = await _service.SetQtyAsync(manualKey, inputQty).ConfigureAwait(true);
+                        var snapshot = await _service.AddManualPriceAsync(priceMinor, inputQty).ConfigureAwait(true);
                         ApplySnapshot(snapshot, manualKey);
                         SetStatus(PosLocalization.Current.Format("pos.status.manualAdded", MoneyClp.Format(priceMinor)), PosNoticeSeverity.Success);
                         return;
                     }
-                    catch (PosException ex) when (ex.Code == PosErrorCode.InvalidPrice)
+                    catch (PosException ex) when (ex.Code == PosErrorCode.InvalidPrice || ex.Code == PosErrorCode.InvalidQuantity)
                     {
                         SetStatus(ex.Message, PosNoticeSeverity.Error);
                         return;
@@ -722,9 +720,7 @@ namespace Win7POS.Wpf.Pos
                 IsBusy = true;
                 try
                 {
-                    var snapshot = await _service.AddByBarcodeAsync(input).ConfigureAwait(true);
-                    if (PendingInputQuantity.HasValue && inputQty > 1)
-                    snapshot = await _service.SetQtyAsync(input, inputQty).ConfigureAwait(true);
+                    var snapshot = await _service.AddByBarcodeAsync(input, inputQty).ConfigureAwait(true);
                     ApplySnapshot(snapshot, input);
                     SetStatus(PosLocalization.Current.Format("pos.status.productAdded", input), PosNoticeSeverity.Success);
                 }
@@ -751,9 +747,7 @@ namespace Win7POS.Wpf.Pos
                     {
                         try
                         {
-                            var snapshot = await _service.AddByBarcodeAsync(input).ConfigureAwait(true);
-                            if (PendingInputQuantity.HasValue && inputQty > 1)
-                                snapshot = await _service.SetQtyAsync(input, inputQty).ConfigureAwait(true);
+                            var snapshot = await _service.AddByBarcodeAsync(input, inputQty).ConfigureAwait(true);
                             ApplySnapshot(snapshot, input);
                             SetStatus(PosLocalization.Current.Format("pos.status.productCreatedAdded", input), PosNoticeSeverity.Success);
                         }
@@ -862,12 +856,9 @@ namespace Win7POS.Wpf.Pos
                 IsBusy = true;
                 try
                 {
-                    var barcodePlus = SelectedCartItem.Barcode;
-                    for (var i = 0; i < deltaPlus; i++)
-                    {
-                        var snapshot = await _service.IncreaseQtyAsync(barcodePlus).ConfigureAwait(true);
-                        ApplySnapshot(snapshot, barcodePlus);
-                    }
+                    var line = SelectedCartItem;
+                    var snapshot = await _service.SetQtyByLineAsync(line.LineKey, checked(line.Quantity + deltaPlus)).ConfigureAwait(true);
+                    ApplySnapshot(snapshot, line.Barcode);
                     SetStatus(PosLocalization.Current.Format("pos.status.quantityPlus", deltaPlus), PosNoticeSeverity.Success);
                 }
                 catch (Exception ex)
@@ -884,14 +875,9 @@ namespace Win7POS.Wpf.Pos
                 IsBusy = true;
                 try
                 {
-                    var barcodeMinus = SelectedCartItem.Barcode;
-                    var current = SelectedCartItem.Quantity;
-                    for (var i = 0; i < deltaMinus && current > 1; i++)
-                    {
-                        var snapshot = await _service.DecreaseQtyAsync(barcodeMinus).ConfigureAwait(true);
-                        ApplySnapshot(snapshot, barcodeMinus);
-                        current--;
-                    }
+                    var line = SelectedCartItem;
+                    var snapshot = await _service.SetQtyByLineAsync(line.LineKey, Math.Max(1, line.Quantity - deltaMinus)).ConfigureAwait(true);
+                    ApplySnapshot(snapshot, line.Barcode);
                     SetStatus(PosLocalization.Current.Format("pos.status.quantityMinus", deltaMinus), PosNoticeSeverity.Success);
                 }
                 catch (Exception ex)
