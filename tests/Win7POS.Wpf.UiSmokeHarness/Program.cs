@@ -3108,6 +3108,93 @@ WHERE id = @id;",
                 throw new InvalidOperationException("Clipboard verification did not complete.");
             }
 
+            private sealed class DiscountLookup : IProductLookup
+            {
+                public Task<Product> GetByBarcodeAsync(string barcode) =>
+                    Task.FromResult(new Product { Id = 1, Barcode = barcode, Name = barcode, UnitPrice = 2000 });
+            }
+
+            internal static async Task VerifyDiscountEntryAsync()
+            {
+                foreach (var quantity in new[] { 1, 3 })
+                {
+                    var cart = new PosSession(new DiscountLookup());
+                    for (int i = 0; i < quantity; i++) await cart.AddByBarcodeAsync("QA");
+                    cart.ApplyLineDiscountPercent("QA", 10);
+                    var calls = 0;
+                    var context = new DiscountPreviewContext
+                    {
+                        Barcode = "QA", Quantity = quantity, OriginalUnitPrice = 2000,
+                        CurrentFinalUnitPrice = 1800, CurrentDiscountPercent = 10
+                    };
+                    using var vm = new DiscountViewModel("QA", true, (pct, price, percent, key) =>
+                    {
+                        calls++;
+                        if (percent) cart.ApplyLineDiscountPercent(key, pct);
+                        else cart.ApplyLineDiscountByFinalUnitPrice(key, price);
+                        return Task.FromResult(false);
+                    }, context);
+
+                    void Blocked(string scenario)
+                    {
+                        if (vm.ConfirmCommand.CanExecute(null)) throw new InvalidOperationException(scenario);
+                        vm.ConfirmCommand.Execute(null); // also defend a direct/stale Execute
+                        if (calls != 0 || cart.Total != 1800 * quantity ||
+                            !cart.Lines.Any(x => x.Barcode == DiscountKeys.BuildLinePct("QA", 10)))
+                            throw new InvalidOperationException("Discount changed on " + scenario);
+                    }
+
+                    void Apply(string input, long expectedUnit)
+                    {
+                        vm.ValueText = input;
+                        if (!vm.ShowPreview || !vm.ConfirmCommand.CanExecute(null) ||
+                            vm.PreviewFinalUnitPrice != expectedUnit || vm.PreviewFinalLineTotal != expectedUnit * quantity)
+                            throw new InvalidOperationException("Discount preview " + input);
+                        var before = calls;
+                        vm.ConfirmCommand.Execute(null);
+                        if (calls != before + 1 || cart.Total != vm.PreviewFinalLineTotal)
+                            throw new InvalidOperationException("Discount apply " + input);
+                    }
+
+                    vm.Mode = DiscountMode.Amount;
+                    vm.ValueText = "1500";
+                    for (int i = 0; i < 4; i++) vm.BackspaceCommand.Execute(null);
+                    Blocked("empty");
+                    foreach (var invalid in new[] { "9223372036854775808", "2001", "-1", "1.5", "1a0" })
+                    {
+                        vm.ValueText = invalid;
+                        Blocked(invalid);
+                    }
+                    vm.ValueText = "1500";
+                    vm.Mode = DiscountMode.Percent;
+                    Blocked("amount to percent");
+                    vm.ValueText = "101";
+                    Blocked("percent out of range");
+                    foreach (var whole in new[] { false, true })
+                    {
+                        vm.Mode = DiscountMode.Percent;
+                        vm.ValueText = "20";
+                        vm.ApplyToWholeCart = whole;
+                        vm.Mode = DiscountMode.Amount;
+                        if (vm.ApplyToWholeCart || !vm.ShowPreview || vm.ValueText.Length != 0)
+                            throw new InvalidOperationException("Stale discount scope");
+                        Blocked("percent to amount");
+                    }
+                    context.Barcode = "OTHER";
+                    vm.ValueText = "1500";
+                    Blocked("invalid line");
+                    context.Barcode = "QA";
+                    Apply("1500", 1500);
+                    Apply("1.500", 1500);
+                    Apply("0", 0);
+                    vm.Mode = DiscountMode.Percent;
+                    Apply("25", 1500);
+                    Apply("0", 2000);
+                    if (cart.Lines.Any(x => DiscountKeys.IsDiscount(x.Barcode)))
+                        throw new InvalidOperationException("0% did not remove the discount");
+                }
+            }
+
             public async Task<string> CaptureFinalUiUxCloseoutAsync(
                 string outputDirectory)
             {
@@ -3140,8 +3227,25 @@ WHERE id = @id;",
                 await CaptureSupplierImportCloseoutAsync(outputDirectory).ConfigureAwait(true);
                 await CaptureRefundCloseoutAsync(outputDirectory).ConfigureAwait(true);
 
+                await VerifyDiscountEntryAsync();
                 using (var cartVm = new PosViewModel(new PosWorkflowService()))
                 {
+                    var overrides = 0;
+                    var limited = new DiscountDialog("QA", true, new PosWorkflowService(), cartVm, 10,
+                        () => { overrides++; return Task.FromResult(false); },
+                        new DiscountPreviewContext { Barcode = "QA", Quantity = 1, OriginalUnitPrice = 2000 });
+                    try
+                    {
+                        limited.ViewModel.Mode = DiscountMode.Amount;
+                        limited.ViewModel.ConfirmCommand.Execute(null);
+                        if (overrides != 0) throw new InvalidOperationException("Blank discount asked for override");
+                        limited.ViewModel.ValueText = "0";
+                        limited.ViewModel.ConfirmCommand.Execute(null);
+                        if (overrides != 1 || limited.ViewModel.IsBusy || cartVm.CartItems.Count != 0)
+                            throw new InvalidOperationException("Explicit zero bypassed discount authorization");
+                    }
+                    finally { limited.Close(); }
+
                     var discount = new DiscountDialog("QA", true, new PosWorkflowService(), cartVm, 100, null,
                         new DiscountPreviewContext { Barcode = "QA", Name = "Half-peso rounding", Quantity = 3, OriginalUnitPrice = 101 });
                     discount.ViewModel.ValueText = "50";
@@ -3149,6 +3253,17 @@ WHERE id = @id;",
                         verifyRendered: dialog =>
                         {
                             var vm = discount.ViewModel;
+                            vm.Mode = DiscountMode.Amount;
+                            vm.ValueText = "80";
+                            vm.ValueText = "";
+                            RequireAction(dialog, vm.ConfirmCommand, false);
+                            vm.ValueText = "9223372036854775808";
+                            RequireAction(dialog, vm.ConfirmCommand, false);
+                            vm.ValueText = "80";
+                            RequireAction(dialog, vm.ConfirmCommand, true);
+                            vm.Mode = DiscountMode.Percent;
+                            RequireAction(dialog, vm.ConfirmCommand, false);
+                            vm.ValueText = "50";
                             RequireAction(dialog, vm.ConfirmCommand, true);
                             RequireAction(dialog, vm.CancelCommand, true);
                             foreach (var digit in Enumerable.Range(0, 10).Select(n => n.ToString(CultureInfo.InvariantCulture)).Concat(new[] { "00" }))

@@ -1,9 +1,10 @@
 using System;
 using System.ComponentModel;
-using System.Linq;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using Win7POS.Core.Pos;
 using Win7POS.Core.Util;
 using Win7POS.Wpf.Localization;
 
@@ -24,7 +25,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
     public sealed class DiscountViewModel : INotifyPropertyChanged, IDisposable
     {
-        private string _valueText = "0";
+        private string _valueText = string.Empty;
+        private long? _enteredValue;
         private DiscountMode _mode = DiscountMode.Percent;
         private bool _isBusy;
         private bool _applyToWholeCart;
@@ -66,13 +68,36 @@ namespace Win7POS.Wpf.Pos.Dialogs
         public DiscountMode Mode
         {
             get => _mode;
-            set { _mode = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsPercentMode)); OnPropertyChanged(nameof(IsAmountMode)); OnPropertyChanged(nameof(ValueLabel)); OnPropertyChanged(nameof(ScopeText)); OnPropertyChanged(nameof(ValueLong)); OnPropertyChanged(nameof(CanConfirm)); RaisePreviewChanged(); RaiseCanExecuteChanged(); }
+            set
+            {
+                if (_mode == value) return;
+                _mode = value;
+                _applyToWholeCart = false;
+                ValueText = string.Empty;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsPercentMode));
+                OnPropertyChanged(nameof(IsAmountMode));
+                OnPropertyChanged(nameof(ApplyToWholeCart));
+                OnPropertyChanged(nameof(ValueLabel));
+                OnPropertyChanged(nameof(ScopeText));
+            }
         }
 
         public bool ApplyToWholeCart
         {
             get => _applyToWholeCart;
-            set { _applyToWholeCart = value; OnPropertyChanged(); OnPropertyChanged(nameof(ScopeText)); OnPropertyChanged(nameof(CanConfirm)); OnPropertyChanged(nameof(ShowPreview)); RaiseCanExecuteChanged(); }
+            set
+            {
+                var whole = IsPercentMode && value;
+                if (_applyToWholeCart == whole) return;
+                _applyToWholeCart = whole;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ScopeText));
+                OnPropertyChanged(nameof(InvalidEntry));
+                OnPropertyChanged(nameof(CanConfirm));
+                RaisePreviewChanged();
+                RaiseCanExecuteChanged();
+            }
         }
 
         public string ScopeText => ApplyToWholeCart
@@ -96,70 +121,53 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         public string ValueText
         {
-            get => _valueText ?? string.Empty;
+            get => _valueText;
             set
             {
-                var incoming = value ?? string.Empty;
-
-                if (IsPercentMode)
-                {
-                    var digits = new string(incoming.Where(char.IsDigit).ToArray());
-
-                    if (digits.Length == 0)
-                    {
-                        _valueText = string.Empty;
-                    }
-                    else
-                    {
-                        if (!int.TryParse(digits, out var n))
-                            n = 0;
-
-                        if (n < 0) n = 0;
-                        if (n > 100) n = 100;
-
-                        _valueText = n.ToString();
-                    }
-                }
-                else
-                {
-                    var sep = System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
-                    var idx = incoming.IndexOf('.');
-                    if (idx < 0) idx = incoming.IndexOf(',');
-
-                    if (idx >= 0)
-                    {
-                        var left = new string(incoming.Where((c, i) => i < idx && char.IsDigit(c)).ToArray()).TrimStart('0');
-                        var right = new string(incoming.Where((c, i) => i > idx && char.IsDigit(c)).ToArray());
-
-                        if (string.IsNullOrEmpty(left))
-                            left = "0";
-
-                        _valueText = left + sep + right;
-                    }
-                    else
-                    {
-                        var digits = new string(incoming.Where(char.IsDigit).ToArray());
-
-                        if (digits.Length == 0)
-                            _valueText = string.Empty;
-                        else
-                            _valueText = digits.TrimStart('0').Length == 0 ? "0" : digits.TrimStart('0');
-                    }
-                }
-
+                _valueText = value ?? string.Empty;
+                _enteredValue = ParseEntry(_valueText, IsPercentMode);
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(ValueInt));
                 OnPropertyChanged(nameof(ValueLong));
                 OnPropertyChanged(nameof(CanConfirm));
+                OnPropertyChanged(nameof(InvalidEntry));
                 RaisePreviewChanged();
                 RaiseCanExecuteChanged();
             }
         }
 
+        // CLP is integral. Keep correctly grouped amounts, never strip arbitrary
+        // characters or turn overflow, a blank field or a mode change into zero.
+        private static long? ParseEntry(string input, bool percent)
+        {
+            var text = input.Trim();
+            if (text.Length == 0 || text.Length > 25) return null;
+            if (!percent)
+            {
+                var index = text.IndexOfAny(new[] { '.', ',', ' ' });
+                if (index >= 0)
+                {
+                    if (index < 1 || index > 3) return null;
+                    var groups = text.Split(text[index]);
+                    for (int i = 1; i < groups.Length; i++)
+                        if (groups[i].Length != 3) return null;
+                    text = string.Concat(groups);
+                }
+            }
+            if (text.Length > 19) return null;
+            foreach (var c in text)
+                if (c < '0' || c > '9') return null;
+            if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ||
+                (percent && number > 100)) return null;
+            return number;
+        }
+
         private void RaisePreviewChanged()
         {
             OnPropertyChanged(nameof(PreviewFinalUnitPrice));
+            OnPropertyChanged(nameof(PreviewFinalLineTotal));
             OnPropertyChanged(nameof(PreviewFinalLineTotalDisplay));
+            OnPropertyChanged(nameof(ShowPreview));
             OnPropertyChanged(nameof(OriginalPriceDisplay));
             OnPropertyChanged(nameof(PreviewFinalPriceDisplay));
             OnPropertyChanged(nameof(PreviewDiscountPercentDisplay));
@@ -168,45 +176,20 @@ namespace Win7POS.Wpf.Pos.Dialogs
             OnPropertyChanged(nameof(IsRemovingDiscount));
         }
 
-        public int ValueInt
-        {
-            get
-            {
-                var text = (ValueText ?? string.Empty).Trim();
+        public int ValueInt => IsPercentMode && _enteredValue.HasValue ? (int)_enteredValue.Value : -1;
+        public long ValueLong => IsAmountMode ? _enteredValue ?? -1 : -1;
 
-                if (string.IsNullOrEmpty(text))
-                    return 0;
+        public bool HasLineSelected => _hasCartItems && !string.IsNullOrEmpty(_selectedLineBarcode) &&
+            !DiscountKeys.IsEconomicAdjustment(_selectedLineBarcode) &&
+            _previewContext != null && _previewContext.Barcode == _selectedLineBarcode &&
+            _previewContext.Quantity > 0 && OriginalUnitPrice > 0 &&
+            OriginalUnitPrice <= long.MaxValue / _previewContext.Quantity;
 
-                if (IsPercentMode)
-                {
-                    if (int.TryParse(text.Replace(",", "").Replace(".", ""), out var n) && n >= 0 && n <= 100)
-                        return n;
-                    return 0;
-                }
+        public bool CanConfirm => _enteredValue.HasValue && (IsPercentMode
+            ? (ApplyToWholeCart ? _hasCartItems : HasLineSelected)
+            : IsAmountMode && HasLineSelected && _enteredValue.Value <= OriginalUnitPrice);
 
-                return MoneyClp.Parse(text);
-            }
-        }
-
-        /// <summary>In modalità Importo: prezzo finale unitario inserito (parsed as long).</summary>
-        public long ValueLong
-        {
-            get
-            {
-                if (IsPercentMode) return 0;
-                var text = (ValueText ?? string.Empty).Trim().Replace(",", "").Replace(".", "").Replace(" ", "");
-                if (string.IsNullOrEmpty(text)) return 0;
-                return long.TryParse(text, out var n) && n >= 0 ? n : 0;
-            }
-        }
-
-        public bool HasLineSelected => !string.IsNullOrEmpty(_selectedLineBarcode);
-
-        public bool CanConfirm =>
-            IsPercentMode
-                ? ValueInt >= 0 && ValueInt <= 100 &&
-                  ((ApplyToWholeCart && _hasCartItems) || (!ApplyToWholeCart && HasLineSelected))
-                : ValueLong >= 0 && HasLineSelected;
+        public bool InvalidEntry => ValueText.Length > 0 && !CanConfirm;
 
         /// <summary>Prezzo unitario originale (sempre unitario, non totale riga).</summary>
         public long OriginalUnitPrice => _previewContext?.OriginalUnitPrice ?? 0;
@@ -216,16 +199,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             get
             {
-                if (OriginalUnitPrice <= 0) return 0;
-                if (IsPercentMode)
-                {
-                    var p = Math.Max(0, Math.Min(100, ValueInt));
-                    return OriginalUnitPrice - Win7POS.Core.Pos.PosSession.PercentAmount(OriginalUnitPrice, p);
-                }
-                var final = ValueLong;
-                if (final < 0) final = 0;
-                if (final > OriginalUnitPrice) final = OriginalUnitPrice;
-                return final;
+                if (!ShowPreview || !CanConfirm) return 0;
+                return IsPercentMode ? OriginalUnitPrice - PosSession.PercentAmount(OriginalUnitPrice, ValueInt) : ValueLong;
             }
         }
 
@@ -234,19 +209,20 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             get
             {
-                var quantity = Math.Max(1, _previewContext?.Quantity ?? 1);
+                if (!ShowPreview || !CanConfirm) return 0;
+                var quantity = _previewContext.Quantity;
                 var gross = checked(OriginalUnitPrice * quantity);
-                return IsPercentMode ? gross - Win7POS.Core.Pos.PosSession.PercentAmount(gross, ValueInt)
+                return IsPercentMode ? gross - PosSession.PercentAmount(gross, ValueInt)
                     : checked(PreviewFinalUnitPrice * quantity);
             }
         }
-        public string PreviewFinalLineTotalDisplay => MoneyClp.Format(PreviewFinalLineTotal);
-        public string PreviewFinalPriceDisplay => MoneyClp.Format(PreviewFinalUnitPrice);
+        public string PreviewFinalLineTotalDisplay => CanConfirm ? MoneyClp.Format(PreviewFinalLineTotal) : "—";
+        public string PreviewFinalPriceDisplay => CanConfirm ? MoneyClp.Format(PreviewFinalUnitPrice) : "—";
         public string PreviewDiscountPercentDisplay
         {
             get
             {
-                if (OriginalUnitPrice <= 0 || PreviewFinalUnitPrice >= OriginalUnitPrice) return string.Empty;
+                if (!HasPreviewDiscount) return string.Empty;
                 var pct = (int)Math.Round((OriginalUnitPrice - PreviewFinalUnitPrice) * 100m / OriginalUnitPrice, MidpointRounding.AwayFromZero);
                 return pct > 0 ? "-" + pct + "%" : string.Empty;
             }
@@ -255,14 +231,14 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             get
             {
-                if (OriginalUnitPrice <= 0 || PreviewFinalUnitPrice >= OriginalUnitPrice) return string.Empty;
+                if (!HasPreviewDiscount) return string.Empty;
                 var amount = OriginalUnitPrice - PreviewFinalUnitPrice;
                 return PosLocalization.Current.Format("pos.status.savings", MoneyClp.Format(amount));
             }
         }
-        public bool HasPreviewDiscount => OriginalUnitPrice > 0 && PreviewFinalUnitPrice < OriginalUnitPrice;
-        public bool IsRemovingDiscount => OriginalUnitPrice > 0 && (IsPercentMode ? ValueInt == 0 : PreviewFinalUnitPrice >= OriginalUnitPrice);
-        public bool ShowPreview => OriginalUnitPrice > 0 && !ApplyToWholeCart;
+        public bool HasPreviewDiscount => CanConfirm && ShowPreview && PreviewFinalUnitPrice < OriginalUnitPrice;
+        public bool IsRemovingDiscount => CanConfirm && ShowPreview && (IsPercentMode ? ValueInt == 0 : PreviewFinalUnitPrice >= OriginalUnitPrice);
+        public bool ShowPreview => HasLineSelected && !ApplyToWholeCart;
 
         public ICommand DigitCommand { get; }
         public ICommand BackspaceCommand { get; }
@@ -320,17 +296,14 @@ namespace Win7POS.Wpf.Pos.Dialogs
         private async Task ConfirmAsync()
         {
             if (IsBusy || !CanConfirm) return;
+            var percent = IsPercentMode;
+            var target = ApplyToWholeCart ? null : _selectedLineBarcode;
+            var amount = _enteredValue.Value;
             IsBusy = true;
             try
             {
-                bool applied;
-                if (IsPercentMode && ApplyToWholeCart)
-                    applied = await _onApplyAsync(ValueInt, 0L, true, null).ConfigureAwait(true);
-                else if (IsPercentMode && HasLineSelected)
-                    applied = await _onApplyAsync(ValueInt, 0L, true, _selectedLineBarcode).ConfigureAwait(true);
-                else if (IsAmountMode && HasLineSelected)
-                    applied = await _onApplyAsync(0, ValueLong, false, _selectedLineBarcode).ConfigureAwait(true);
-                else return;
+                var applied = await _onApplyAsync(percent ? (int)amount : 0, percent ? 0L : amount,
+                    percent, target).ConfigureAwait(true);
                 if (applied)
                     RequestClose?.Invoke(true);
             }

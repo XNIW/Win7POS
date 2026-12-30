@@ -88,10 +88,18 @@
                 </Grid.RowDefinitions>
                 <TextBlock Grid.Row="0" Text="{loc:Loc payment.fiscalPrintStatus}" FontWeight="SemiBold" FontSize="12" Foreground="#555" Margin="0,0,0,10"/>
                 <Border Grid.Row="1" Background="#FAFAFA" CornerRadius="6" BorderBrush="#E5E5E5" BorderThickness="1" Padding="12">
-                    <TextBlock Text="{Binding FiscalStatus, Mode=OneWay}"
-                               Foreground="#888" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
-                               AutomationProperties.AutomationId="Payment.FiscalStatus"
-                               AutomationProperties.LiveSetting="Polite"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  VerticalContentAlignment="Center" Focusable="False">
+                        <StackPanel>
+                            <TextBlock Text="{Binding PrintWarning, Mode=OneWay}" TextWrapping="Wrap" TextAlignment="Center"
+                                       Foreground="#8A4200" FontSize="14" FontWeight="SemiBold"
+                                       AutomationProperties.AutomationId="Payment.PrintWarning" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Text="{Binding FiscalStatus, Mode=OneWay}" TextWrapping="Wrap"
+                                       Foreground="#666" FontSize="13" TextAlignment="Center"
+                                       AutomationProperties.AutomationId="Payment.FiscalStatus"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Border>
             </Grid>
         </Border>

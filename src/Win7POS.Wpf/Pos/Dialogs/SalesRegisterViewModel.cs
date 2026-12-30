@@ -502,14 +502,12 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 return PosLocalization.T("sales.documentUnavailable");
             }
 
-            if (sale.PdfPrinted)
-            {
-                return PosLocalization.T("sales.documentPrinted");
-            }
-
-            return sale.PaidCash > 0
-                ? PosLocalization.T("sales.documentNotPrintedCash")
+            var status = sale.PdfPrinted ? PosLocalization.T("sales.documentPrinted")
+                : sale.PaidCash > 0 ? PosLocalization.T("sales.documentNotPrintedCash")
                 : PosLocalization.T("sales.documentNotPrintedCard");
+            return sale.Kind == (int)SaleKind.Sale
+                ? status + Environment.NewLine + PosLocalization.F("sales.checkBeforeReprint", sale.Code)
+                : status;
         }
 
         private async Task PrintAsync()

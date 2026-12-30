@@ -97,6 +97,9 @@
                         <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#8873A4"
                                    Text="{loc:Loc discount.amountHelp}"
                                    Visibility="{Binding IsAmountMode, Converter={StaticResource BoolToVis}}"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="#A12525" FontSize="12"
+                                   Text="{loc:Loc discount.invalidEntry}" AutomationProperties.LiveSetting="Polite"
+                                   Visibility="{Binding InvalidEntry, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
                     <Border Margin="0,0,0,10" Padding="8" CornerRadius="8" Background="#FCFBFE" BorderBrush="#E4DBEF" BorderThickness="1"
                             Visibility="{Binding ShowPreview, Converter={StaticResource BoolToVis}}">

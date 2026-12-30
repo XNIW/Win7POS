@@ -119,7 +119,19 @@ namespace Win7POS.Wpf.Pos.Dialogs
         public bool ShouldPrint
         {
             get => _shouldPrint;
-            set { _shouldPrint = value; OnPropertyChanged(); }
+            set { _shouldPrint = value; OnPropertyChanged(); OnPropertyChanged(nameof(PrintWarning)); }
+        }
+
+        public string PrintWarning
+        {
+            get
+            {
+                if (_draft == null || _draft.ReceiptEnabled) return string.Empty;
+                var fiscal = AutoPrintFiscalBoleta && IsCashPayment;
+                if (fiscal && ShouldPrint) return PosLocalization.T("payment.bothDisabled");
+                if (fiscal) return PosLocalization.T("payment.boletaDisabled");
+                return ShouldPrint ? PosLocalization.T("payment.receiptDisabled") : string.Empty;
+            }
         }
 
         public bool AutoPrintFiscalBoleta
@@ -131,6 +143,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 if (_autoPrintFiscalBoleta == effectiveValue) return;
                 _autoPrintFiscalBoleta = effectiveValue;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(PrintWarning));
             }
         }
 
@@ -280,6 +293,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             OnPropertyChanged(nameof(RestoOrMissingDisplay));
             OnPropertyChanged(nameof(IsValid));
             OnPropertyChanged(nameof(TotalPaidText));
+            OnPropertyChanged(nameof(PrintWarning));
             UpdateReceiptPreviewText();
             UpdateFiscalPreviewText();
             RaiseCanExecuteChanged();

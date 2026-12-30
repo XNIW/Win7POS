@@ -41,8 +41,18 @@ sales receipts use one immutable persisted-value snapshot and one renderer.
   value cannot reactivate file output. Existing user files are not scanned or
   deleted.
 - The automatic fiscal PDF writer and its PDF library are absent. The legacy
-  `sales.pdf_printed` column remains only as a compatibility status flag for a
-  successfully printed boleta; it is not a path or stored document.
+  `sales.pdf_printed` column records a saved acknowledgment of boleta submission.
+  In the sales CSV, `pdf_printed=1` and `document_status=boleta_termica_stampata`
+  mean that the queue accepted the job. Paper delivery remains unverified.
+  A zero flag with `non_stampata_contanti` also covers a timeout or a failure
+  to save the acknowledgment after submission. Card-only sales normally use
+  `non_stampata_policy_carta`. These fields describe the boleta independently
+  of the optional receipt. Preserve the legacy names and values for importers.
+- Use **Check print** in the POS to recall the latest uncertain submission or
+  unsaved acknowledgment during the operator session. After reopening, the
+  native register detail retains the sale code, saved status and general advice.
+  The exact transient error is unavailable. Check the queue and paper before
+  reprinting. Never resend a job known to have been accepted.
 - Explicit CSV exports and database backups remain separate user actions.
 
 ## Automated checkpoint
