@@ -41,7 +41,6 @@ namespace Win7POS.Wpf.UiSmokeHarness
             using var observer = new BoundedDispatcherObservation(Dispatcher.CurrentDispatcher,
                 Environment.GetEnvironmentVariable("WIN7POS_QA_PERF_OBSERVER_OFF") != "1");
             var captureExecutions = Environment.GetEnvironmentVariable("WIN7POS_QA_EXECUTION_CAPTURE") == "1";
-            if (captureExecutions) observer.EnableExecutionCapture();
             var traceEnabled = Environment.GetEnvironmentVariable("WIN7POS_QA_PERF_TRACE") == "1";
             if (traceEnabled) AppDomain.MonitoringIsEnabled = true;
             using var trace = new CartPerformanceDiagnostics.OperationObserver(Dispatcher.CurrentDispatcher,
@@ -50,6 +49,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
             var scanLimitText = Environment.GetEnvironmentVariable("WIN7POS_QA_PERF_SCAN_LIMIT") ?? "0";
             if (!int.TryParse(scanLimitText, out var scanLimit) || scanLimit < 0 || scanLimit > 5)
                 throw new ArgumentException("diagnostic_scan_limit_invalid");
+            if (captureExecutions && scanLimit == 0) throw new ArgumentException("execution_capture_requires_short_diagnostic");
+            if (captureExecutions) observer.EnableExecutionCapture();
             // Public scan delivery uses the input queue, rather than inheriting
             // the synthetic batch's Send-priority async continuation.
             var publicInput = Environment.GetEnvironmentVariable("WIN7POS_QA_PERF_PUBLIC_INPUT") == "1";
@@ -126,9 +127,11 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     var modes = cycle % 2 == 0 ? new[] { CartViewMode.Rows, CartViewMode.Grid } : new[] { CartViewMode.Grid, CartViewMode.Rows };
                     foreach (var mode in modes)
                     {
+                        if (captureExecutions) observer.SetScanPhase(cycle, "mode-" + mode);
                         await vm.SetCartViewModeAsync(mode);
                         for (var ordinal = 1; ordinal <= 10; ordinal++)
                         {
+                            if (captureExecutions) observer.SetScanPhase(cycle, "scan-" + mode + "-" + ordinal);
                             changes = notifications = 0;
                             var expectedQuantity = vm.CartItems[0].Quantity + 1;
                             var inputEntryTick = traceEnabled ? Stopwatch.GetTimestamp() : 0;
@@ -205,6 +208,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                             }
                             if (traceEnabled) trace.Checkpoint("input_probe_complete;wait_ms=" + visualWait.ToString("F3", Invariant));
                             var returned = Stopwatch.GetTimestamp();
+                            if (captureExecutions) observer.SetScanPhase(cycle, "render-" + mode + "-" + ordinal);
                             view.UpdateLayout();
                             var layout = Stopwatch.GetTimestamp();
                             var bitmap = new RenderTargetBitmap(1024, 768, 96, 96, PixelFormats.Pbgra32);

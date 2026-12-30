@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Win7POS.Core.Models;
+using Win7POS.Core.Pos;
 using Win7POS.Core.Security;
 using Win7POS.Data;
 using Win7POS.Data.Repositories;
@@ -38,6 +39,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await new ProductRepository(factory).UpsertAsync(new Product { Barcode = "SALE", Name = "Synthetic sale item", UnitPrice = 1000 }, ProductWriteOrigin.TestFixture);
             using (var conn = factory.Open()) conn.Execute("INSERT INTO product_meta(barcode,stock_qty) VALUES('SALE',10)");
             await CheckScannerQuantitiesAsync(op);
+            await CheckFailedCartReadAsync(factory, op);
             using var products = new ProductsViewModel { SearchText = "SALE" };
             await products.LoadAsync();
             await products.CatalogStatsTask;
@@ -86,6 +88,43 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await ambiguous.CompleteSaleAsync(new PosPaymentInfo { CashAmountMinor = 50 }, op);
             using var final = factory.Open();
             FunctionalCompletionSmoke.Require(final.ExecuteScalar<long>("SELECT SUM(total) FROM sales") == 800, "ambiguous edit duplicated economic effects");
+        }
+
+        private static async Task CheckFailedCartReadAsync(SqliteConnectionFactory factory, IOperatorSession op)
+        {
+            var service = new PosWorkflowService();
+            using var vm = new PosViewModel(service, permissionService: new PermissionService(op), operatorSession: op);
+            async Task ScanAsync()
+            {
+                vm.BarcodeInput = "SALE";
+                FunctionalCompletionSmoke.Require(vm.AddBarcodeCommand.CanExecute(null), "scanner disabled during details probe");
+                vm.AddBarcodeCommand.Execute(null);
+                await vm.ScannerSubmissionTask;
+            }
+
+            for (var prior = 0; prior <= 1; prior++)
+            {
+                var before = await service.GetSnapshotAsync();
+                // Only the details projection reads StockQty as decimal. The valid
+                // product lookup still succeeds. Restore the fixture before any other read.
+                using (var conn = factory.Open())
+                {
+                    conn.Execute("UPDATE product_meta SET stock_qty=1e40 WHERE barcode='SALE'");
+                    try { await ScanAsync(); }
+                    finally { conn.Execute("UPDATE product_meta SET stock_qty=10 WHERE barcode='SALE'"); }
+                }
+                var failed = await service.GetSnapshotAsync();
+                var displayed = vm.Total;
+                var unchanged = vm.StatusToastSeverity == PosNoticeSeverity.Error &&
+                    vm.CartItems.Count == prior && vm.ItemsCount == prior && displayed == prior * 1000 &&
+                    failed.Total == displayed && failed.Lines.Sum(x => x.Quantity) == prior &&
+                    failed.Lines.Select(x => x.LineKey).SequenceEqual(before.Lines.Select(x => x.LineKey));
+                await ScanAsync();
+                var retry = await service.GetSnapshotAsync();
+                FunctionalCompletionSmoke.Require(unchanged && vm.CartItems.Count == 1 && vm.ItemsCount == prior + 1 &&
+                    retry.Lines.Single().Quantity == prior + 1 && retry.Total == (prior + 1) * 1000 && vm.Total == retry.Total,
+                    $"details failure with {prior} units: displayed {displayed}, cart {failed.Total}, retry {retry.Total} CLP");
+            }
         }
 
         private static async Task CheckScannerQuantitiesAsync(IOperatorSession op)

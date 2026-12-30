@@ -25,14 +25,74 @@ namespace Win7POS.Wpf.UiSmokeHarness
         { internal long Id, Posted, Start, End; internal DispatcherPriority Priority; internal MethodInfo Method; }
         private Execution[] _executions;
         private int _executionCount;
-        internal void EnableExecutionCapture() { lock (_sync) _executions = new Execution[256]; }
+        // Only short diagnostic scans opt in. Never retain the view, input text,
+        // delegate or callback arguments. The ordinary observer entries stay unchanged.
+        private sealed class VisualWait
+        {
+            public long OperationId, Eligible, Started;
+            public string PostedPhase, StartedPhase;
+            public int PostedFlags, StartedFlags, FinishedFlags = -1;
+            public Execution[] Overlaps;
+        }
+        private ConditionalWeakTable<Entry, VisualWait> _visualWaits;
+        private VisualWait _focusWait, _scrollWait;
+        private string _phase = "setup";
+        internal void EnableExecutionCapture()
+        {
+            lock (_sync)
+            {
+                _visualWaits = new ConditionalWeakTable<Entry, VisualWait>();
+                _executions = new Execution[256];
+            }
+        }
+        internal void SetScanPhase(int cycle, string phase)
+        {
+            lock (_sync) _phase = cycle.ToString(CultureInfo.InvariantCulture) + ":" + phase;
+        }
+        private static int VisualFlags(DispatcherOperation operation)
+        {
+            var view = (Method.GetValue(operation) as Delegate)?.Target as Win7POS.Wpf.Pos.PosView;
+            if (view == null || !view.Dispatcher.CheckAccess()) return -1;
+            // Loaded, enabled, visible, active window, barcode keyboard focus.
+            return (view.IsLoaded ? 1 : 0) | (view.IsEnabled ? 2 : 0) | (view.IsVisible ? 4 : 0) |
+                (Window.GetWindow(view)?.IsActive == true ? 8 : 0) |
+                ((view.FindName("BarcodeBox") as UIElement)?.IsKeyboardFocused == true ? 16 : 0);
+        }
+        private void CapturePeak(Entry entry, DispatcherOperation operation, ref VisualWait peak)
+        {
+            if (!_visualWaits.TryGetValue(entry, out var wait) ||
+                (peak != null && entry.ExecutionStarted - entry.Eligible <= peak.Started - peak.Eligible)) return;
+            wait.Started = entry.ExecutionStarted;
+            wait.Eligible = entry.Eligible;
+            wait.StartedPhase = _phase;
+            wait.StartedFlags = VisualFlags(operation);
+            // Completed callbacks in the bounded window can overlap a wait.
+            // This establishes temporal overlap only, not causality.
+            wait.Overlaps = _executions.Where(x => x.End > wait.Eligible && x.Start < wait.Started)
+                .OrderBy(x => x.Start).ToArray();
+            peak = wait;
+        }
+        private static void WritePeak(TextWriter writer, string kind, VisualWait wait)
+        {
+            if (wait == null) return;
+            writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "VISUAL_WAIT,{0},operation_id={1},posted_phase={2},started_phase={3},eligible_tick={4},start_tick={5},wait_ms={6:F3},posted_flags={7},start_flags={8},end_flags={9}",
+                kind, wait.OperationId, wait.PostedPhase, wait.StartedPhase, wait.Eligible, wait.Started,
+                (wait.Started - wait.Eligible) * 1000d / Stopwatch.Frequency, wait.PostedFlags, wait.StartedFlags, wait.FinishedFlags));
+            foreach (var record in wait.Overlaps)
+                writer.WriteLine("VISUAL_OVERLAP,operation_id=" + wait.OperationId + ",callback_id=" + record.Id +
+                    ",start_tick=" + record.Start + ",end_tick=" + record.End + ",method=" + record.Method?.Name);
+        }
         internal void WriteExecutions(TextWriter writer)
         {
             Execution[] records; int total;
+            VisualWait focus, scroll;
             lock (_sync)
             {
                 if (_executions == null) return;
                 total = _executionCount;
+                focus = _focusWait; scroll = _scrollWait;
+                _focusWait = _scrollWait = null;
                 records = Enumerable.Range(Math.Max(0, total - _executions.Length), Math.Min(total, _executions.Length))
                     .Select(index => _executions[index % _executions.Length]).ToArray();
             }
@@ -40,6 +100,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
             // event trace. No timer reflection, stack capture, watchdog or I/O in
             // the measured callback; never retain an operation or delegate target.
             writer.WriteLine("EXECUTION_WINDOW,clock=Stopwatch_absolute_ticks,minimum_ms=2,capacity=256,frequency=" + Stopwatch.Frequency + ",total=" + total + ",overwritten=" + Math.Max(0, total - records.Length));
+            WritePeak(writer, "focus", focus);
+            WritePeak(writer, "scroll", scroll);
             foreach (var record in records)
                 writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
                     "EXECUTION,{0},posted_tick={1},start_tick={2},end_tick={3},duration_ms={4:F3},priority={5},method={6}.{7}",
@@ -122,6 +184,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 {
                     if (callback.Method.Name.Contains("FocusBarcode")) { entry.VisualCategory = 1; _focusPeak = Math.Max(_focusPeak, ++_focusPending); }
                     if (callback.Method.Name.Contains("QueueSelectionScroll")) { entry.VisualCategory = 2; _scrollPeak = Math.Max(_scrollPeak, ++_scrollPending); }
+                    if (_visualWaits != null && entry.VisualCategory != 0)
+                        _visualWaits.Add(entry, new VisualWait { OperationId = entry.Id, PostedPhase = _phase, PostedFlags = VisualFlags(operation) });
                 }
                 _index.Add(operation, entry); _entries.Add(entry.Id, entry);
                 PeakObserved = Math.Max(PeakObserved, _entries.Count);
@@ -180,6 +244,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     if (_executions != null && entry.ExecutionStarted != 0)
                     {
                         var end = _clock();
+                        if (_focusWait?.OperationId == entry.Id) _focusWait.FinishedFlags = VisualFlags(operation);
+                        if (_scrollWait?.OperationId == entry.Id) _scrollWait.FinishedFlags = VisualFlags(operation);
                         if ((end - entry.ExecutionStarted) * 1000d / Stopwatch.Frequency >= 2)
                             _executions[_executionCount++ % _executions.Length] = new Execution { Id = entry.Id, Posted = entry.Posted,
                                 Start = entry.ExecutionStarted, End = end, Priority = operation.Priority, Method = (Method.GetValue(operation) as Delegate)?.Method };
@@ -209,6 +275,11 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     RemoveVisualPending(entry);
                     if (entry.VisualCategory == 1) _focusMaximumWait = Math.Max(_focusMaximumWait, Age(entry.Eligible));
                     if (entry.VisualCategory == 2) _scrollMaximumWait = Math.Max(_scrollMaximumWait, Age(entry.Eligible));
+                    if (_visualWaits != null)
+                    {
+                        if (entry.VisualCategory == 1) CapturePeak(entry, operation, ref _focusWait);
+                        if (entry.VisualCategory == 2) CapturePeak(entry, operation, ref _scrollWait);
+                    }
                 }
         }
         private double Age(long timestamp) => (_clock() - timestamp) * 1000d / Stopwatch.Frequency;
@@ -309,6 +380,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 visual.VisualCategory = 1; observer._focusPending = observer._focusPeak = 1;
                 observer.RecordStarted(restarted); observer.RecordStarted(restarted); observer.RecordFinished(restarted);
                 Require(observer._focusPending == 0, "duplicate start/finish made counter negative");
+                Require(observer._visualWaits == null && observer._focusWait == null, "capture active without opt-in");
                 restarted.Abort();
                 var missingFinish = Post(DispatcherPriority.Input);
                 observer._index.TryGetValue(missingFinish, out visual);
@@ -326,6 +398,25 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 for (var index = 0; index < 1000; index++) observer.Snapshot();
                 Require(worker.Wait(5000) && observer.Snapshot().Pending == 0 && observer._focusPending == 0 && observer._scrollPending == 0,
                     "concurrent completion/snapshot lost accounting");
+                observer.EnableExecutionCapture();
+                var delayed = Post(DispatcherPriority.Input);
+                observer._index.TryGetValue(delayed, out visual);
+                visual.VisualCategory = 1; observer._focusPending = 1;
+                observer._visualWaits.Add(visual, new VisualWait { OperationId = visual.Id, PostedPhase = "0:setup" });
+                var overlap = Post(DispatcherPriority.Normal);
+                observer.RecordStarted(overlap);
+                now = At(100010);
+                observer.RecordFinished(overlap);
+                observer.SetScanPhase(0, "scan");
+                now = At(100123);
+                observer.RecordStarted(delayed);
+                observer.RecordFinished(delayed);
+                Require(observer._focusWait?.Overlaps.Length == 1 && observer._focusWait.StartedPhase == "0:scan" &&
+                    observer.Snapshot().FocusMaximumWaitMs >= 119, "missing visual wait or overlap");
+                using var output = new StringWriter();
+                observer.WriteExecutions(output);
+                Require(output.ToString().Contains("VISUAL_OVERLAP,operation_id=" + visual.Id + ",callback_id=") &&
+                    observer._focusWait == null, "visual window identity or reset");
             }
             finally { foreach (var operation in operations) operation.Abort(); }
         }

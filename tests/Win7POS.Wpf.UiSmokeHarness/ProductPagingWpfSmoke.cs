@@ -143,6 +143,23 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await vm.CatalogStatsTask;
             Require(Unavailable(vm) && vm.NextPageCommand.CanExecute(null), "Statistics failure blocked paging or showed zero.");
 
+            var failed = vm.CatalogStatsTask;
+            var revision = CatalogEvents.Revision;
+            started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            result = new TaskCompletionSource<ProductCatalogStats>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Require(calls == 3 && vm.LoadAsync().IsCompleted && !ReferenceEquals(vm.CatalogStatsTask, failed),
+                "Reopening an unchanged catalog did not retry failed statistics independently of the page.");
+            await started.Task;
+            var retry = vm.CatalogStatsTask;
+            Require(vm.LoadAsync().IsCompleted && ReferenceEquals(retry, vm.CatalogStatsTask) &&
+                !vm.IsBusy && vm.NextPageCommand.CanExecute(null) && Unavailable(vm), "Statistics retry blocked paging or overlapped.");
+            result.SetResult(new ProductCatalogStats { TotalProducts = 123, TotalCategories = 3, TotalSuppliers = 4, TotalStockUnits = 12 });
+            await retry;
+            await vm.LoadAsync();
+            Require(calls == 4 && ReferenceEquals(retry, vm.CatalogStatsTask) && CatalogEvents.Revision == revision &&
+                vm.CatalogStatsChips.Select(x => x.Value).SequenceEqual(new[] { "123", "3", "4", "12" }),
+                "Re-entry did not recover all four statistics exactly once.");
+
             await StartAsync(true);
             CatalogEvents.AdvanceRevision();
             result.SetResult(new ProductCatalogStats { TotalStockUnits = 77 });

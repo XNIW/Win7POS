@@ -41,6 +41,30 @@ public sealed class PosSessionEconomicsTests
     }
 
     [TestMethod]
+    [DataRow("A")]
+    [DataRow("B")]
+    public async Task FailedScanProjection_RestoresLineIdentityAndBothDiscounts(string barcode)
+    {
+        var session = new PosSession(new Lookup());
+        await session.AddByBarcodeAsync("A");
+        session.ApplyLineDiscountPercent("A", 20);
+        session.ApplyCartDiscountPercent(10);
+        var lines = session.Lines.ToArray();
+        var amounts = lines.Select(line => line.LineTotal).ToArray();
+
+        await Assert.ThrowsExactlyAsync<IOException>(() => session.WithScanRollbackAsync<int>(async () =>
+        {
+            await session.AddByBarcodeAsync(barcode, 3);
+            Assert.IsGreaterThan(700L, session.Total);
+            throw new IOException("Synthetic projection error");
+        }));
+
+        CollectionAssert.AreEqual(lines, session.Lines.ToArray());
+        CollectionAssert.AreEqual(amounts, session.Lines.Select(line => line.LineTotal).ToArray());
+        Assert.AreEqual(700L, session.Total);
+    }
+
+    [TestMethod]
     [DataRow("new")]
     [DataRow("existing")]
     [DataRow("manual")]

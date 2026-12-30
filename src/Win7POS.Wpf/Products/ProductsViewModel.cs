@@ -44,6 +44,7 @@ namespace Win7POS.Wpf.Products
         private Task _pageTask = Task.CompletedTask;
         private Task _pendingStats = Task.CompletedTask;
         private CancellationTokenSource _statsRequest;
+        private bool _statsAvailable;
         internal Task CatalogStatsTask { get; private set; } = Task.CompletedTask;
         private string _appliedSearchText = string.Empty;
         private int? _appliedCategoryId;
@@ -306,7 +307,12 @@ namespace Win7POS.Wpf.Products
         {
             if (!IsCurrent) return Task.CompletedTask;
             if (!_loadTask.IsCompleted) return _loadTask;
-            if (IsBusy || (_loaded && _pageRevision == CatalogEvents.Revision)) return Task.CompletedTask;
+            if (IsBusy) return Task.CompletedTask;
+            if (_loaded && _pageRevision == CatalogEvents.Revision)
+            {
+                if (!_statsAvailable && _statsRequest == null) StartCatalogStats();
+                return Task.CompletedTask;
+            }
             return _loadTask = ReloadAsync(applyFilters: !_loaded);
         }
 
@@ -407,6 +413,13 @@ namespace Win7POS.Wpf.Products
             }
         }
 
+        private void StartCatalogStats()
+        {
+            _statsRequest = new CancellationTokenSource();
+            CatalogStatsTask = RefreshCatalogStatsAsync(_pageRevision, _statsRequest);
+            _pendingStats = _pendingStats.IsCompleted ? CatalogStatsTask : Task.WhenAll(_pendingStats, CatalogStatsTask);
+        }
+
         private async Task RefreshCatalogStatsAsync(long revision, CancellationTokenSource request)
         {
             try
@@ -430,6 +443,7 @@ namespace Win7POS.Wpf.Products
 
         private void SetCatalogStats(ProductCatalogStats stats)
         {
+            _statsAvailable = stats != null;
             CatalogStatsChips.Clear();
             AddStatChip("products.stats.products", stats?.TotalProducts);
             AddStatChip("products.stats.categories", stats?.TotalCategories);
@@ -723,9 +737,7 @@ namespace Win7POS.Wpf.Products
                     _statsRequest?.Cancel();
                     if (_pageRevision >= 0) SetCatalogStats(null);
                     _pageRevision = page.CatalogRevision;
-                    _statsRequest = new CancellationTokenSource();
-                    CatalogStatsTask = RefreshCatalogStatsAsync(_pageRevision, _statsRequest);
-                    _pendingStats = _pendingStats.IsCompleted ? CatalogStatsTask : Task.WhenAll(_pendingStats, CatalogStatsTask);
+                    StartCatalogStats();
                 }
                 _loaded = true;
                 TotalCount = page.TotalCount;
