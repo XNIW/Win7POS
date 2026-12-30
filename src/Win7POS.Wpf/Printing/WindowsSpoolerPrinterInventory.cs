@@ -53,6 +53,7 @@ namespace Win7POS.Wpf.Printing
             result.DriverName = Normalize(details.DriverName);
             result.PortName = Normalize(details.PortName);
             result.Status = details.Status;
+            result.Attributes = details.Attributes;
             result.JobCount = details.JobCount;
             result.Available = true;
             IntPtr handle;

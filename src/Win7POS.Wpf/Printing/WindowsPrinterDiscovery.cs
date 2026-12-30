@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing.Printing;
 using System.Linq;
+using Win7POS.Wpf.Localization;
 
 namespace Win7POS.Wpf.Printing
 {
@@ -250,7 +251,7 @@ namespace Win7POS.Wpf.Printing
                 IsPaused = false,
                 DriverName = string.Empty,
                 PortName = string.Empty,
-                StatusText = managedQueueValid ? "status unavailable" : "not available",
+                StatusText = managedQueueValid ? "status unavailable" : PosLocalization.T("hardware.diagnostic.unavailable"),
                 Notes = spoolerInventoryAvailable
                     ? "Managed printer fallback; queue appeared outside the spooler snapshot."
                     : "Managed printer fallback; spooler metadata unavailable."
@@ -294,29 +295,29 @@ namespace Win7POS.Wpf.Printing
             }
         }
 
-        private static string DescribeStatus(
+        internal static string DescribeStatus(
             uint status,
             uint attributes,
             bool detailsAvailable,
             bool isAvailable)
         {
             if (!detailsAvailable)
-                return isAvailable ? "available (status unavailable)" : "not available";
+                return isAvailable ? "available (status unavailable)" : PosLocalization.T("hardware.diagnostic.unavailable");
 
             var states = new List<string>();
-            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPaused, "paused");
-            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusOffline, "offline");
+            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPaused, PosLocalization.T("printer.pausedStatusLabel"));
+            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusOffline, PosLocalization.T("printer.offlineStatusLabel"));
             if ((attributes & WindowsSpoolerPrinterInventory.PrinterAttributeWorkOffline) != 0 &&
                 !HasStatus(status, WindowsSpoolerPrinterInventory.PrinterStatusOffline))
             {
-                states.Add("offline");
+                states.Add(PosLocalization.T("printer.offlineStatusLabel"));
             }
-            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusNotAvailable, "not available");
+            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusNotAvailable, PosLocalization.T("hardware.diagnostic.unavailable"));
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusServerUnknown, "server unavailable");
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusServerOffline, "server offline");
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusError, "error");
-            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPaperJam, "paper jam");
-            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPaperOut, "paper out");
+            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPaperJam, PosLocalization.T("printer.paperJam"));
+            AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPaperOut, PosLocalization.T("printer.paperOut"));
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPaperProblem, "paper problem");
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusDoorOpen, "door open");
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusUserIntervention, "user intervention required");
@@ -340,7 +341,7 @@ namespace Win7POS.Wpf.Printing
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPagePunt, "page punt");
             AddState(states, status, WindowsSpoolerPrinterInventory.PrinterStatusPowerSave, "power save");
 
-            return states.Count > 0 ? string.Join(", ", states) : (isAvailable ? "available" : "not available");
+            return states.Count > 0 ? string.Join(", ", states) : (isAvailable ? PosLocalization.T("printer.availableStatusLabel") : PosLocalization.T("hardware.diagnostic.unavailable"));
         }
 
         private static void AddState(List<string> states, uint status, uint flag, string text)

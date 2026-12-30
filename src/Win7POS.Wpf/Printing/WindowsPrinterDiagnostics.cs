@@ -10,6 +10,9 @@ namespace Win7POS.Wpf.Printing
         public string DriverName { get; set; } = string.Empty;
         public string PortName { get; set; } = string.Empty;
         public uint Status { get; set; }
+        internal uint Attributes { get; set; }
+        internal string StatusText => WindowsPrinterDiscovery.DescribeStatus(Status, Attributes, Available,
+            Available && DriverName.Length > 0 && PortName.Length > 0) + " (0x" + Status.ToString("X8") + ")";
         public uint JobCount { get; set; }
         public bool JobsAvailable { get; set; }
         public bool Available { get; set; }

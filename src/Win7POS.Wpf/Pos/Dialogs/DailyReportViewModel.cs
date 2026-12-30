@@ -605,18 +605,20 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         private async Task PrintSummaryAsync()
         {
-            if (!_allowPrinting) return;
+            if (!_allowPrinting || IsBusy) return;
             await DemandAnalyticalCurrentAsync(CancellationToken.None).ConfigureAwait(true);
+            if (IsBusy) return;
             if (string.IsNullOrEmpty(SummaryReceiptPreview)) return;
             IsBusy = true;
             try
             {
-                await _service.PrintReceiptTextAsync(SummaryReceiptPreview, _useReceipt42, "DAILY_SUMMARY_" + DateTime.Now.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture), explicitUserAction: true).ConfigureAwait(true);
-                Status = PosLocalization.T("reports.printStarted");
+                var submission = await _service.PrintReceiptTextAsync(SummaryReceiptPreview, _useReceipt42, "DAILY_SUMMARY_" + DateTime.Now.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture), explicitUserAction: true).ConfigureAwait(true);
+                submission.RequireQueued();
+                Status = submission.Message;
             }
             catch (Exception ex)
             {
-                Status = PosLocalization.F("reports.printError", ex.Message);
+                Status = PosPrintResult.Failure(ex).Message;
             }
             finally
             {
@@ -640,8 +642,9 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         private async Task PrintStampaRiepilogoAsync()
         {
-            if (!_allowPrinting) return;
+            if (!_allowPrinting || IsBusy) return;
             await DemandAnalyticalCurrentAsync(CancellationToken.None).ConfigureAwait(true);
+            if (IsBusy) return;
             string textToPrint = null;
             if (SelectedTabIndex == 0)
             {
@@ -663,16 +666,17 @@ namespace Win7POS.Wpf.Pos.Dialogs
             IsBusy = true;
             try
             {
-                await _service.PrintReceiptTextAsync(
+                var submission = await _service.PrintReceiptTextAsync(
                     textToPrint,
                     _useReceipt42,
                     "STAMPA_RIEPILOGO_" + DateTime.Now.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture),
                     explicitUserAction: true).ConfigureAwait(true);
-                Status = PosLocalization.T("reports.printStarted");
+                submission.RequireQueued();
+                Status = submission.Message;
             }
             catch (Exception ex)
             {
-                Status = PosLocalization.F("reports.printError", ex.Message);
+                Status = PosPrintResult.Failure(ex).Message;
             }
             finally
             {

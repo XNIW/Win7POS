@@ -99,7 +99,6 @@ namespace Win7POS.Wpf.Pos
         private string _receiptPreview = string.Empty;
         private bool _useReceipt42 = true;
         private PosPrinterSettings _printerSettings = new PosPrinterSettings();
-        private string _lastPrintFailureMessage = string.Empty;
         private CartViewMode _cartViewMode = CartViewMode.Rows;
 
         private PosCartLineRow _selectedCartItem;
@@ -918,12 +917,13 @@ namespace Win7POS.Wpf.Pos
             using var vm = new PaymentViewModel(Total, draft,
                 async (text, code) =>
                 {
-                    await _service.PrintReceiptTextAsync(
+                    var submission = await _service.PrintReceiptTextAsync(
                         text,
                         UseReceipt42,
                         "FISCAL_" + code,
                         isFiscalPrint: true,
                         automaticAfterSale: true).ConfigureAwait(true);
+                    submission.RequireQueued();
                 },
                 openDrawerDefault: IsCashDrawerConfigured && _printerSettings.CashDrawerOpenOnCashSale);
 
@@ -1016,93 +1016,8 @@ namespace Win7POS.Wpf.Pos
                     result.ChangeMinor,
                     DateTimeOffset.UtcNow));
                 ReceiptPreview = UseReceipt42 ? result.Receipt42 : result.Receipt32;
-                SetStatus(PosLocalization.Current.Format("pos.status.paymentOk", result.SaleCode), PosNoticeSeverity.Success);
-
                 await TryAutoOpenDrawerAfterPaymentAsync(vm).ConfigureAwait(true);
-
-                var fiscalBoletaPrinted = false;
-                if (vm.ShouldPrint)
-                {
-                    var printed = await PrintReceiptAsync(ReceiptPreview, result.SaleCode, automaticAfterSale: true).ConfigureAwait(true);
-                    if (!printed)
-                    {
-                        ModernMessageDialog.Show(
-                            DialogOwnerHelper.GetSafeOwner(),
-                            PosLocalization.Current.Text("pos.status.printFailedTitle"),
-                            PosLocalization.Current.Format(
-                                "printer.saleSavedPrintWarning",
-                                string.IsNullOrWhiteSpace(_lastPrintFailureMessage)
-                                    ? PosLocalization.Current.Text("pos.status.receiptNotPrintedCheckPrinter")
-                                    : _lastPrintFailureMessage));
-                    }
-                }
-
-                if (vm.AutoPrintFiscalBoleta)
-                {
-                    try
-                    {
-                        fiscalBoletaPrinted = await vm
-                            .TriggerAutoPrintFiscalBoletaIfEnabledAsync()
-                            .ConfigureAwait(true);
-                    }
-                    catch (Exception fiscalPrintEx)
-                    {
-                        _logger.LogError(
-                            fiscalPrintEx,
-                            "Fiscal boleta print failed after sale commit. saleCode=" +
-                            result.SaleCode +
-                            " boletaNumber=" +
-                            vm.NextBoletaNumber.ToString(CultureInfo.InvariantCulture));
-                        SetStatus(
-                            PosLocalization.Current.Format(
-                                "pos.status.paymentOkFiscalPrintFailed",
-                                result.SaleCode,
-                                vm.NextBoletaNumber),
-                            PosNoticeSeverity.Warning);
-                        ModernMessageDialog.Show(
-                            DialogOwnerHelper.GetSafeOwner(),
-                            PosLocalization.Current.Text("pos.status.printFailedTitle"),
-                            PosLocalization.Current.Format(
-                                "printer.fiscalSaleSavedPrintWarning",
-                                vm.NextBoletaNumber,
-                                string.IsNullOrWhiteSpace(fiscalPrintEx.Message)
-                                    ? PosLocalization.Current.Text("pos.status.receiptNotPrintedCheckPrinter")
-                                    : fiscalPrintEx.Message));
-                    }
-                }
-
-                if (fiscalBoletaPrinted)
-                {
-                    try
-                    {
-                        await _service.MarkPdfPrintedAsync(result.SaleId).ConfigureAwait(true);
-                    }
-                    catch (Exception fiscalStatusEx)
-                    {
-                        _logger.LogError(
-                            fiscalStatusEx,
-                            "Fiscal boleta printed but status persistence failed. saleCode=" +
-                            result.SaleCode +
-                            " boletaNumber=" +
-                            vm.NextBoletaNumber.ToString(CultureInfo.InvariantCulture));
-                        SetStatus(
-                            PosLocalization.Current.Format(
-                                "pos.status.paymentOkFiscalStatusSaveFailed",
-                                result.SaleCode,
-                                vm.NextBoletaNumber),
-                            PosNoticeSeverity.Warning);
-                        ModernMessageDialog.Show(
-                            DialogOwnerHelper.GetSafeOwner(),
-                            PosLocalization.Current.Text("pos.status.printFailedTitle"),
-                            PosLocalization.Current.Format(
-                                "printer.fiscalPrintedStatusSaveWarning",
-                                vm.NextBoletaNumber));
-                    }
-                }
-
-                if (!fiscalBoletaPrinted && vm.AutoPrintFiscalBoleta && vm.CardAmountMinor > 0 && vm.CashAmountMinor == 0)
-                    SetStatus(PosLocalization.Current.Format("pos.status.paymentOkCardOnly", result.SaleCode), PosNoticeSeverity.Warning);
-
+                await PrintReceiptAsync(vm, result).ConfigureAwait(true);
                 await LoadRecentSalesAsync().ConfigureAwait(true);
             }
             catch (PosException ex)
@@ -1124,6 +1039,60 @@ namespace Win7POS.Wpf.Pos
             }
         }
 
+        internal async Task PrintReceiptAsync(PaymentViewModel vm, PosSaleResult sale)
+        {
+            // A committed sale has two independent, single-attempt documents.
+            var receipt = vm.ShouldPrint
+                ? await PrintReceiptAsync(UseReceipt42 ? sale.Receipt42 : sale.Receipt32, sale.SaleCode,
+                    automaticAfterSale: true).ConfigureAwait(true)
+                : PosPrintResult.NotRequested;
+            var heading = PosLocalization.F("pos.status.paymentOk", sale.SaleCode);
+            var fiscal = PosLocalization.T("printer.notRequested");
+            var warning = receipt.NeedsAttention || !string.IsNullOrEmpty(vm.DrawerWarning);
+            var fiscalBoletaPrinted = false;
+            if (vm.AutoPrintFiscalBoleta)
+            {
+                try
+                {
+                    fiscalBoletaPrinted = await vm.TriggerAutoPrintFiscalBoletaIfEnabledAsync().ConfigureAwait(true);
+                    if (!fiscalBoletaPrinted && vm.CashAmountMinor == 0)
+                        fiscal = PosLocalization.T("payment.notPrintedCardOnly");
+                }
+                catch (Exception fiscalPrintEx)
+                {
+                    warning = true;
+                    _logger.LogError(fiscalPrintEx, "Fiscal submission failed after commit. saleCode=" +
+                        sale.SaleCode + " boletaNumber=" + vm.NextBoletaNumber);
+                    heading = PosLocalization.F("pos.status.paymentOkFiscalPrintFailed", sale.SaleCode, vm.NextBoletaNumber);
+                    fiscal = PosLocalization.F("printer.fiscalSaleSavedPrintWarning", vm.NextBoletaNumber,
+                        PosPrintResult.Failure(fiscalPrintEx).Message);
+                }
+            }
+
+            if (fiscalBoletaPrinted)
+            {
+                fiscal = PosLocalization.F("printer.boletaQueued", vm.NextBoletaNumber);
+                try
+                {
+                    await _service.MarkPdfPrintedAsync(sale.SaleId).ConfigureAwait(true);
+                }
+                catch (Exception fiscalStatusEx)
+                {
+                    warning = true;
+                    _logger.LogError(fiscalStatusEx, "Boleta queued but status persistence failed. saleCode=" +
+                        sale.SaleCode + " boletaNumber=" + vm.NextBoletaNumber);
+                    fiscal = PosLocalization.F("printer.fiscalPrintedStatusSaveWarning", vm.NextBoletaNumber);
+                }
+            }
+
+            var message = PosLocalization.F("printer.paymentSummary", heading, receipt.Message, fiscal);
+            if (receipt.NeedsAttention && _permissionService.Has(PermissionCodes.RegisterView) &&
+                _permissionService.Has(PermissionCodes.PosReprintReceipt))
+                message += Environment.NewLine + PosLocalization.F("printer.saleSavedPrintWarning", sale.SaleCode);
+            if (!string.IsNullOrEmpty(vm.DrawerWarning)) message += Environment.NewLine + vm.DrawerWarning;
+            SetStatus(message, warning ? PosNoticeSeverity.Warning : PosNoticeSeverity.Success);
+        }
+
         private async Task TryAutoOpenDrawerAfterPaymentAsync(PaymentViewModel vm)
         {
             if (vm == null) return;
@@ -1138,11 +1107,7 @@ namespace Win7POS.Wpf.Pos
             catch (Exception ex)
             {
                 _logger.LogError(ex, "POS VM auto drawer open failed");
-                SetStatus(PosLocalization.Current.Text("pos.status.paymentOkDrawerFailed"), PosNoticeSeverity.Warning);
-                ModernMessageDialog.Show(
-                    DialogOwnerHelper.GetSafeOwner(),
-                    PosLocalization.Current.Text("printer.cashDrawer"),
-                    PosLocalization.Current.Format("printer.saleSavedDrawerWarning", ex.Message));
+                vm.DrawerWarning = PosLocalization.F("printer.saleSavedDrawerWarning", ex.Message);
             }
         }
 
@@ -1199,7 +1164,8 @@ namespace Win7POS.Wpf.Pos
             }
             catch (Exception ex)
             {
-                SetStatus(PosLocalization.Current.Format("common.errorWithMessage", ex.Message), PosNoticeSeverity.Error);
+                if (!IsPaymentCommitInProgress)
+                    SetStatus(PosLocalization.Current.Format("common.errorWithMessage", ex.Message), PosNoticeSeverity.Error);
                 _logger.LogError(ex, "POS VM load recent sales failed");
             }
             finally
@@ -1240,6 +1206,7 @@ namespace Win7POS.Wpf.Pos
 
         private async Task PrintSelectedReceiptAsync()
         {
+            if (IsBusy) return;
             try { _permissionService.Demand(PermissionCodes.PosReprintReceipt, PosLocalization.Current.Text("printer.printReceipt")); }
             catch (InvalidOperationException ex) { SetStatus(ex.Message, PosNoticeSeverity.Error); ModernMessageDialog.Show(DialogOwnerHelper.GetSafeOwner(), PosLocalization.Current.Text("common.userPermissionDenied"), ex.Message); return; }
             if (SelectedRecentSale == null)
@@ -1251,7 +1218,8 @@ namespace Win7POS.Wpf.Pos
             IsBusy = true;
             try
             {
-                var preview = await _service.GetReceiptPreviewBySaleIdAsync(SelectedRecentSale.SaleId, UseReceipt42).ConfigureAwait(true);
+                var selected = SelectedRecentSale;
+                var preview = await _service.GetReceiptPreviewBySaleIdAsync(selected.SaleId, UseReceipt42).ConfigureAwait(true);
                 if (string.IsNullOrWhiteSpace(preview))
                 {
                     SetStatus(PosLocalization.Current.Text("pos.status.receiptUnavailable"), PosNoticeSeverity.Warning);
@@ -1259,7 +1227,7 @@ namespace Win7POS.Wpf.Pos
                 }
 
                 ReceiptPreview = preview;
-                await PrintReceiptAsync(preview, "SALE_" + SelectedRecentSale.SaleCode, explicitUserAction: true).ConfigureAwait(true);
+                await PrintReceiptAsync(preview, "SALE_" + selected.SaleCode, explicitUserAction: true).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -1490,6 +1458,7 @@ namespace Win7POS.Wpf.Pos
             Action profileChangedHandler = async () =>
             {
                 var selectedProfile = vm.ReceiptProfile;
+                vm.TestReceiptPreview = string.Empty;
                 try
                 {
                     var preview = await _service.BuildPrinterTestReceiptAsync(ReceiptProfilePolicy.Columns(selectedProfile) == 42).ConfigureAwait(true);
@@ -1509,8 +1478,11 @@ namespace Win7POS.Wpf.Pos
                 {
                     try
                     {
-                        vm.ReplaceInstalledPrinters(await _service.GetInstalledPrintersAsync().ConfigureAwait(true));
-                        SetStatus(PosLocalization.Current.Text("printer.printersReloaded"), PosNoticeSeverity.Success);
+                        var inventory = await _service.GetInstalledPrintersAsync().ConfigureAwait(true);
+                        vm.ReplaceInstalledPrinters(inventory);
+                        var fresh = inventory.Count > 0 && inventory.All(x => x.IsInventoryFresh);
+                        SetStatus(PosLocalization.T(fresh ? "printer.printersReloaded" : "hardware.warningQueue"),
+                            fresh ? PosNoticeSeverity.Success : PosNoticeSeverity.Warning);
                     }
                     catch (Exception ex)
                     {
@@ -1520,21 +1492,29 @@ namespace Win7POS.Wpf.Pos
                 };
                 testPrintHandler = async () =>
                 {
+                    var version = vm.SelectionVersion;
                     try
                     {
                         var demandPermission = CreateBoundHardwarePermissionDemand();
                         demandPermission();
                         var testSettings = ToPrinterSettings(vm);
+                        // Bind the sample to the queue shown, even if Windows changes its default.
+                        testSettings.PrinterName = vm.SelectedQueueName;
+                        testSettings.AllowWindowsDefault = false;
                         var use42 = ReceiptProfilePolicy.Columns(testSettings.ReceiptProfile) == 42;
-                        vm.TestReceiptPreview = await _service.BuildPrinterTestReceiptAsync(use42).ConfigureAwait(true);
                         await _service.TestReceiptPrinterAsync(
-                            testSettings, vm.TestReceiptPreview, use42, demandPermission).ConfigureAwait(true);
-                        SetStatus(PosLocalization.Current.Text("printer.testPrintSent"), PosNoticeSeverity.Success);
+                            testSettings, vm.TestReceiptPreview, use42, () =>
+                            {
+                                demandPermission();
+                                if (version != vm.SelectionVersion)
+                                    throw new InvalidOperationException(PosLocalization.T("hardware.warningQueue"));
+                            }).ConfigureAwait(true);
+                        vm.RecordTestResult(version, PosLocalization.F("printer.queued", testSettings.PrinterName));
                     }
                     catch (Exception ex)
                     {
-                        SetStatus(PosLocalization.Current.Format("printer.testPrintError", ex.Message), PosNoticeSeverity.Error);
-                        ModernMessageDialog.Show(DialogOwnerHelper.GetSafeOwner(), PosLocalization.Current.Text("printer.testPrint"), ex.Message);
+                        _logger.LogError(ex, "Printer sample failed");
+                        vm.RecordTestResult(version, PosPrintResult.Failure(ex).Message);
                     }
                 };
                 testCashDrawerHandler = async (name, cmd) =>
@@ -1616,19 +1596,21 @@ namespace Win7POS.Wpf.Pos
 
         private async Task PrintLastReceiptAsync()
         {
+            if (IsBusy) return;
             try { _permissionService.Demand(PermissionCodes.PosReprintReceipt, PosLocalization.Current.Text("pos.cart.printLast")); }
             catch (InvalidOperationException ex) { SetStatus(ex.Message, PosNoticeSeverity.Error); ModernMessageDialog.Show(DialogOwnerHelper.GetSafeOwner(), PosLocalization.Current.Text("common.userPermissionDenied"), ex.Message); return; }
             IsBusy = true;
             try
             {
-                var text = await _service.GetLastReceiptPreviewAsync(UseReceipt42).ConfigureAwait(true);
+                var last = await _service.ReadLastReceiptAsync(UseReceipt42).ConfigureAwait(true);
+                var text = last.Text;
                 if (string.IsNullOrWhiteSpace(text))
                 {
                     SetStatus(PosLocalization.Current.Text("printer.noReceipt"), PosNoticeSeverity.Warning);
                     return;
                 }
 
-                var saleCode = await _service.GetLastSaleCodeAsync().ConfigureAwait(true);
+                var saleCode = last.Code;
                 await PrintReceiptAsync(
                     text,
                     string.IsNullOrWhiteSpace(saleCode) ? "LAST" : "LAST_" + saleCode,
@@ -1696,7 +1678,7 @@ namespace Win7POS.Wpf.Pos
             };
         }
 
-        private async Task<bool> PrintReceiptAsync(
+        private async Task<PosPrintResult> PrintReceiptAsync(
             string receiptText,
             string saleCode,
             bool automaticAfterSale = false,
@@ -1704,22 +1686,22 @@ namespace Win7POS.Wpf.Pos
         {
             try
             {
-                _lastPrintFailureMessage = string.Empty;
                 var result = await _service.PrintReceiptTextAsync(
                     receiptText,
                     UseReceipt42,
                     saleCode,
                     automaticAfterSale: automaticAfterSale,
                     explicitUserAction: explicitUserAction).ConfigureAwait(true);
-                SetStatus(PosLocalization.Current.Text("printer.receiptPrinted"), PosNoticeSeverity.Success);
-                return true;
+                result.RequireQueued();
+                if (explicitUserAction) SetStatus(result.Message, PosNoticeSeverity.Success);
+                return result;
             }
             catch (Exception ex)
             {
-                _lastPrintFailureMessage = ex.Message;
-                SetStatus(PosLocalization.Current.Format("sales.printFailed", ex.Message), PosNoticeSeverity.Error);
                 _logger.LogError(ex, "POS VM print failed");
-                return false;
+                var failure = PosPrintResult.Failure(ex);
+                if (explicitUserAction) SetStatus(failure.Message, PosNoticeSeverity.Warning);
+                return failure;
             }
         }
 
@@ -1938,12 +1920,13 @@ namespace Win7POS.Wpf.Pos
             try
             {
                 _permissionService.Demand(PermissionCodes.PosReprintReceipt, PosLocalization.T("pos.cart.printLast"));
-                await _service.PrintReceiptBySaleIdAsync(_lastRefundSaleId, UseReceipt42).ConfigureAwait(true);
-                SetStatus(PosLocalization.T("refund.reprintAccepted"), PosNoticeSeverity.Success);
+                var submission = await _service.PrintReceiptBySaleIdAsync(_lastRefundSaleId, UseReceipt42).ConfigureAwait(true);
+                submission.RequireQueued();
+                SetStatus(_lastRefundSaleCode + " · " + submission.Message, PosNoticeSeverity.Success);
             }
             catch (Exception ex)
             {
-                SetStatus(PosLocalization.Current.Format("refund.savedPrintFailed", _lastRefundSaleCode, ex.Message), PosNoticeSeverity.Warning);
+                SetStatus(PosLocalization.Current.Format("refund.savedPrintFailed", _lastRefundSaleCode, PosPrintResult.Failure(ex).Message), PosNoticeSeverity.Warning);
                 _logger.LogError(ex, "POS VM saved refund reprint failed");
             }
             finally { IsBusy = false; RequestFocusBarcode(); }

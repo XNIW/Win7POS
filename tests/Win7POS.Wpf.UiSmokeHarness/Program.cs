@@ -3148,16 +3148,30 @@ WHERE id = @id;",
                     await CaptureDialogAsync(discount, Path.Combine(outputDirectory, "discount-exact-line-total.png"),
                         verifyRendered: dialog =>
                         {
-                            if (!IsRenderedWithin(RequireNamed<Button>(dialog, "ConfirmDiscountButton"), RequireOverlayCard(dialog)))
-                                throw new InvalidOperationException("Discount confirmation footer was clipped.");
+                            var vm = discount.ViewModel;
+                            RequireAction(dialog, vm.ConfirmCommand, true);
+                            RequireAction(dialog, vm.CancelCommand, true);
+                            foreach (var digit in Enumerable.Range(0, 10).Select(n => n.ToString(CultureInfo.InvariantCulture)).Concat(new[] { "00" }))
+                                RequireAction(dialog, vm.DigitCommand, true, digit);
+                            var erase = RequireAction(dialog, vm.BackspaceCommand, true);
+                            erase.Command.Execute(null);
+                            if (vm.ValueText != "5") throw new InvalidOperationException("Discount backspace inactive.");
+                            RequireAction(dialog, vm.DigitCommand, true, "0").Command.Execute("0");
+                            if (vm.ValueText != "50") throw new InvalidOperationException("Discount keypad inactive.");
                         });
                     var heldService = new PosWorkflowService();
+                    var empty = new HeldCartsViewModel(heldService, _ => { });
+                    await CaptureDialogAsync(new HeldCartsDialog(empty),
+                        Path.Combine(outputDirectory, "held-carts-empty.png"),
+                        verifyRendered: dialog => RequireHeldActions(dialog, empty, false));
                     await heldService.AddManualPriceAsync(101);
                     await heldService.SuspendCartAsync();
                     var heldVm = new HeldCartsViewModel(heldService, _ => { });
                     await heldVm.LoadAsync();
+                    heldVm.SelectedHold = heldVm.Items.First();
                     await CaptureDialogAsync(new HeldCartsDialog(heldVm),
-                        Path.Combine(outputDirectory, "held-carts-durable.png"), idleDelayMs: 250);
+                        Path.Combine(outputDirectory, "held-carts-durable.png"), idleDelayMs: 250,
+                        verifyRendered: dialog => RequireHeldActions(dialog, heldVm, true));
                 }
 
                 var uxResult = await CaptureUxArtifactsAsync(outputDirectory)
@@ -3746,6 +3760,25 @@ WHERE id = @id;",
                         "Required automation elements were not rendered: " +
                         string.Join(",", missing));
                 }
+            }
+
+            private static void RequireHeldActions(Window dialog, HeldCartsViewModel vm, bool selected)
+            {
+                RequireAction(dialog, vm.RecoverCommand, selected);
+                RequireAction(dialog, vm.DeleteCommand, selected);
+                RequireAction(dialog, vm.CloseCommand, true);
+            }
+
+            private static Button RequireAction(Window dialog, System.Windows.Input.ICommand command, bool enabled, string parameter = null)
+            {
+                var button = FindVisualDescendants<Button>(dialog).Single(b => ReferenceEquals(b.Command, command)
+                    && Equals(b.CommandParameter, parameter));
+                var card = RequireOverlayCard(dialog);
+                if (!button.IsVisible || !button.IsHitTestVisible || !IsRenderedWithin(button, card) ||
+                    button.IsEnabled != enabled || command.CanExecute(parameter) != enabled)
+                    throw new InvalidOperationException(dialog.GetType().Name + " action " + button.Name +
+                        " parameter=" + parameter + " enabled=" + button.IsEnabled + " " + BoundsIn(button, card));
+                return button;
             }
 
             private async Task CaptureDialogAsync(

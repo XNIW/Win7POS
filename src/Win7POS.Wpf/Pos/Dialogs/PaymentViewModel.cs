@@ -114,6 +114,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
             }
         }
 
+        internal string DrawerWarning { get; set; }
+
         public bool ShouldPrint
         {
             get => _shouldPrint;
