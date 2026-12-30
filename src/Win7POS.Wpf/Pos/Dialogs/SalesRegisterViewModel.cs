@@ -515,6 +515,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         private async Task PrintAsync()
         {
             if (!_isRefundScanMode) await DemandAnalyticalRegisterCurrentAsync(CancellationToken.None).ConfigureAwait(true);
+            if (IsBusy || IsPreviewLoading) return;
             var selected = SelectedSale;
             var preview = DetailReceiptPreview;
             if (selected == null || string.IsNullOrWhiteSpace(preview)) return;
@@ -524,16 +525,17 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 _permissionService.Demand(
                     Win7POS.Core.Security.PermissionCodes.PosReprintReceipt,
                     PosLocalization.T("printer.reprintReceipt"));
-                await _service.PrintReceiptTextAsync(
+                var submission = await _service.PrintReceiptTextAsync(
                     preview,
                     _useReceipt42,
                     "SALE_" + selected.SaleCode,
                     explicitUserAction: true).ConfigureAwait(true);
-                Status = PosLocalization.F("sales.printStarted", selected.SaleCode);
+                submission.RequireQueued();
+                Status = selected.SaleCode + " · " + submission.Message;
             }
             catch (Exception ex)
             {
-                Status = PosLocalization.F("sales.printFailed", ex.Message);
+                Status = PosPrintResult.Failure(ex).Message;
             }
             finally
             {

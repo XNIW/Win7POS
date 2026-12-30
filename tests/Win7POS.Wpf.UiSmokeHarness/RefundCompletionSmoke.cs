@@ -10,6 +10,8 @@ using Win7POS.Data;
 using Win7POS.Data.Repositories;
 using Win7POS.Wpf.Infrastructure.Security;
 using Win7POS.Wpf.Pos;
+using Win7POS.Wpf.Pos.Dialogs;
+using Win7POS.Wpf.Localization;
 using Win7POS.Wpf.Pos.Online;
 using Win7POS.Wpf.Printing;
 
@@ -44,7 +46,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             {
                 for (var mode = 0; mode < 4; mode++)
                 {
-                    var service = new PosWorkflowService();
+                    var service = new PosWorkflowService { DiscoverPrinters = Inventory };
                     var printer = new FixturePrinter { Fail = mode == 1 };
                     typeof(PosWorkflowService).GetField("_receiptPrinter", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(service, printer);
                     var inventory = SetPendingInventory(service);
@@ -89,16 +91,19 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         var focusRequests = 0;
                         vm.FocusBarcodeRequested += () => focusRequests++;
                         inventory = SetPendingInventory(service);
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        vm.FocusBarcodeRequested += () => clock.Stop();
                         vm.ReprintRefundCommand.Execute(null);
                         vm.ReprintRefundCommand.Execute(null);
                         CompleteInventory(inventory);
                         await CartPerformanceRegressionSmoke.WaitAsync(() => !vm.IsBusy, "refund retry did not finish");
                         Require(printer.Calls == callsBeforeRetry + 1, "duplicate retry command submitted twice");
-                        Require(focusRequests > 0, "refund retry did not return scanner focus");
+                        Require(focusRequests == 1 && !clock.IsRunning, "refund retry did not return scanner focus once");
+                        Console.WriteLine("refund_retry_to_focus_request_ms=" + clock.ElapsedMilliseconds);
                         Require(vm.StatusToastSeverity == Win7POS.Core.Pos.PosNoticeSeverity.Success, "successful retry did not update status");
                     }
                     // Reopen and read the persisted document; printing never creates a movement.
-                    var reopened = new PosWorkflowService();
+                    var reopened = new PosWorkflowService { DiscoverPrinters = Inventory };
                     var reprint = new FixturePrinter();
                     typeof(PosWorkflowService).GetField("_receiptPrinter", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(reopened, reprint);
                     await new SettingsRepository(factory).SetStringAsync(Win7POS.Wpf.Infrastructure.AppSettingKeys.PosPrinterReceiptName, "QA_REFUND_PHYSICAL");
@@ -107,13 +112,119 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     inventory = SetPendingInventory(reopened);
                     var retry = reopened.PrintReceiptBySaleIdAsync(result.RefundSaleId, true);
                     CompleteInventory(inventory);
-                    await retry;
-                    Require(reprint.Calls == 1, "reopened refund was not submitted");
+                    Require((await retry).IsQueued && reprint.Calls == 1 && reprint.LastText == originalReceipt &&
+                        reprint.LastOptions.SaleCodeForBarcode == result.RefundSaleCode && reprint.DrawerCalls == 0,
+                        "reopened refund changed text, barcode or drawer state");
+                    if (mode == 0)
+                    {
+                        using var denied = new PosViewModel(reopened);
+                        denied.ApplyRefundResult(result);
+                        denied.ReprintRefundCommand.Execute(null);
+                        Require(!denied.IsBusy && reprint.Calls == 1, "missing reprint permission reached output");
+                        result.RefundSaleId = long.MaxValue;
+                        using var missing = new PosViewModel(reopened, permissionService: new ReprintPermission());
+                        missing.ApplyRefundResult(result);
+                        missing.ReprintRefundCommand.Execute(null);
+                        await CartPerformanceRegressionSmoke.WaitAsync(() => !missing.IsBusy, "missing receipt retry stuck");
+                        Require(missing.StatusToastSeverity == Win7POS.Core.Pos.PosNoticeSeverity.Warning &&
+                            missing.StatusMessage.Contains(result.RefundSaleCode) && reprint.Calls == 1, "missing sale was accepted");
+                        var rejected = false;
+                        try { await reopened.PrintReceiptTextAsync("  ", true, "EMPTY", explicitUserAction: true); }
+                        catch (InvalidOperationException) { rejected = true; }
+                        Require(rejected && reprint.Calls == 1, "empty preview was accepted");
+                    }
                     using (var conn = factory.Open()) Require(conn.ExecuteScalar<long>("SELECT COUNT(*) FROM sales WHERE related_sale_id=@id", new { id = sale.SaleId }) == 1, "reprint duplicated refund");
                 }
                 await VerifyPartialReturnsAsync(factory, op);
+                await VerifyPaymentDocumentsAsync(factory, op);
             }
             finally { setter.Invoke(null, new object[] { priorSafeStart }); }
+        }
+
+        private static async Task VerifyPaymentDocumentsAsync(SqliteConnectionFactory factory, OperatorSession op)
+        {
+            var service = new PosWorkflowService { DiscoverPrinters = Inventory };
+            var printer = new FixturePrinter();
+            typeof(PosWorkflowService).GetField("_receiptPrinter", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(service, printer);
+            await service.SetPrinterSettingsAsync(new PosPrinterSettings
+            {
+                ReceiptEnabled = true, PrinterName = "QA_REFUND_PHYSICAL", Copies = 2
+            }, () => { }, "qa_fixture");
+            using var pos = new PosViewModel(service, permissionService: new ReprintPermission());
+            foreach (var cash in new[] { 100, 0, 40 })
+            foreach (var flags in Enumerable.Range(0, 4))
+            foreach (var failFirst in new[] { false, true })
+            {
+                var receipt = (flags & 1) != 0;
+                var autoFiscal = (flags & 2) != 0;
+                var fiscal = autoFiscal && cash > 0;
+                if (failFirst && !receipt && !fiscal) continue;
+                pos.UseReceipt42 = cash != 40;
+                var before = await service.GetFiscalBoletaNumberAsync();
+                var number = fiscal ? await service.ReserveFiscalBoletaNumberAsync(before + 1) : before + 1;
+                await service.AddManualPriceAsync(100);
+                var sale = await service.CompleteSaleAsync(new PosPaymentInfo { CashAmountMinor = cash, CardAmountMinor = 100 - cash }, op);
+                var draft = new PaymentReceiptDraft
+                {
+                    SaleCode = sale.SaleCode, CreatedAtMs = sale.CreatedAtMs, UseReceipt42 = pos.UseReceipt42,
+                    NextBoletaNumber = number, ShopInfo = await service.GetShopInfoAsync()
+                };
+                var attempts = 0;
+                string sent = null;
+                printer.Fail = failFirst;
+                printer.Calls = 0;
+                using var payment = new PaymentViewModel(100, draft, async (text, code) =>
+                {
+                    attempts++;
+                    sent = text;
+                    var submission = await service.PrintReceiptTextAsync(text, pos.UseReceipt42, "FISCAL_" + code,
+                        isFiscalPrint: true, automaticAfterSale: true);
+                    submission.RequireQueued();
+                })
+                {
+                    CashReceived = cash.ToString(), CardAmount = (100 - cash).ToString(),
+                    ShouldPrint = receipt, AutoPrintFiscalBoleta = autoFiscal
+                };
+                await pos.PrintReceiptAsync(payment, sale);
+                Require(printer.Calls == (receipt ? 1 : 0) + (fiscal ? 1 : 0) && attempts == (fiscal ? 1 : 0) &&
+                    printer.DrawerCalls == 0, "wrong receipt/fiscal attempts or duplicate drawer");
+                if (receipt) Require(printer.FirstText == (pos.UseReceipt42 ? sale.Receipt42 : sale.Receipt32), "receipt payload changed");
+                if (fiscal) Require(sent == payment.FiscalPreviewText, "boleta preview changed");
+                if (receipt || fiscal)
+                    Require(printer.LastOptions.Copies == 2 && printer.LastOptions.SaleCodeForBarcode == sale.SaleCode &&
+                        printer.LastOptions.CharactersPerLine == (pos.UseReceipt42 ? 42 : 32), "copies, code or width changed");
+                Require(pos.StatusMessage.Contains(sale.SaleCode) &&
+                    (pos.StatusToastSeverity == Win7POS.Core.Pos.PosNoticeSeverity.Warning) == failFirst,
+                    "sale identity or first failure was overwritten");
+                Require(await service.GetFiscalBoletaNumberAsync() == (fiscal ? number : before), "printing renumbered the boleta");
+                using var conn = factory.Open();
+                Require(conn.ExecuteScalar<long>("SELECT COUNT(*) FROM sales WHERE code=@code", new { code = sale.SaleCode }) == 1 &&
+                    conn.ExecuteScalar<long>("SELECT pdf_printed FROM sales WHERE id=@id", new { id = sale.SaleId }) ==
+                    (fiscal && (!failFirst || receipt) ? 1 : 0), "sale count or fiscal flag changed");
+            }
+
+            printer.Fail = false;
+            foreach (var tag in new[] { "VMYAGRISVRGR", "LAST_VMYAGRISVRGR", "SALE_VMYAGRISVRGR", "FISCAL_VMYAGRISVRGR", "REFUND_RMYAGRISVRGR" })
+            {
+                await service.PrintReceiptTextAsync("QA BASE36", true, tag, isFiscalPrint: tag.StartsWith("FISCAL_"), explicitUserAction: true);
+                var barcode = printer.LastOptions.SaleCodeForBarcode;
+                Require(barcode == tag.Substring(tag.Length - 12), "all-letter base36 sale lost its barcode");
+                using var image = Code128Renderer.Render(barcode);
+                Require(image != null && image.Width > 0, "Code128 rendering failed");
+            }
+
+            // USB can disconnect without the spooler rejecting the job. Only queue acceptance is known.
+            printer.Pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = service.PrintReceiptTextAsync("QA USB", false, "SALE_V123", explicitUserAction: true);
+            await CartPerformanceRegressionSmoke.WaitAsync(() => printer.Started, "slow print not reached");
+            await service.GetSnapshotAsync();
+            Require(!pending.IsCompleted, "slow submission blocked POS work");
+            printer.Pending.SetResult(true);
+            var queued = await pending;
+            Require(queued.IsQueued && queued.Message == PosLocalization.F("printer.queued", "QA_REFUND_PHYSICAL"), "claimed physical output");
+            Require(PosPrintResult.Failure(new TimeoutException()).Outcome == PrintOutcome.Uncertain &&
+                PosPrintResult.Failure(new PrintSubmissionException(new Exception())).Outcome == PrintOutcome.Uncertain,
+                "driver failure treated as safe to resend");
         }
 
         private static async Task VerifyPartialReturnsAsync(SqliteConnectionFactory factory, OperatorSession op)
@@ -176,20 +287,28 @@ namespace Win7POS.Wpf.UiSmokeHarness
             typeof(PosWorkflowService).GetField("_printerDiscoveryTask", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(service, pending.Task);
             return pending;
         }
-        private static void CompleteInventory(TaskCompletionSource<IReadOnlyList<InstalledPrinterInfo>> pending) => pending.SetResult(
-            new[] { new InstalledPrinterInfo { Name = "QA_REFUND_PHYSICAL", OutputKind = PrinterOutputKind.Physical, IsInventoryFresh = true, IsAvailable = true } });
+        private static void CompleteInventory(TaskCompletionSource<IReadOnlyList<InstalledPrinterInfo>> pending) => pending.SetResult(Inventory());
+        private static IReadOnlyList<InstalledPrinterInfo> Inventory() =>
+            new[] { new InstalledPrinterInfo { Name = "QA_REFUND_PHYSICAL", OutputKind = PrinterOutputKind.Physical, IsInventoryFresh = true, IsAvailable = true } };
 
         private sealed class FixturePrinter : IReceiptPrinter
         {
             internal bool Fail;
-            internal int Calls;
+            internal int Calls, DrawerCalls;
+            internal ReceiptPrintOptions LastOptions;
+            internal string FirstText, LastText;
+            internal TaskCompletionSource<bool> Pending;
+            internal volatile bool Started;
             public Task PrintAsync(string text, ReceiptPrintOptions options)
             {
-                Calls++;
-                if (Fail) throw new InvalidOperationException("injected queue rejection");
-                return Task.CompletedTask;
+                if (Calls++ == 0) FirstText = text;
+                LastText = text;
+                LastOptions = options;
+                if (Fail && Calls == 1) throw new InvalidOperationException("injected queue rejection");
+                if (Pending != null) Started = true;
+                return Pending?.Task ?? Task.CompletedTask;
             }
-            public Task OpenCashDrawerAsync(ReceiptPrintOptions options) => Task.CompletedTask;
+            public Task OpenCashDrawerAsync(ReceiptPrintOptions options) { DrawerCalls++; return Task.CompletedTask; }
         }
         private sealed class ReprintPermission : IPermissionService
         {

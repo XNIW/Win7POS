@@ -34,6 +34,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             {
                 using (var dialogVm = new PrinterSettingsViewModel())
                 {
+                    await VerifyQueueFeedbackAsync(dialogVm);
                     dialogVm.LoadScannerSettings(model.Scanner);
                     long productsBefore, salesBefore;
                     using (var conn = factory.Open()) { productsBefore = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM products"); salesBefore = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM sales"); }
@@ -96,6 +97,37 @@ namespace Win7POS.Wpf.UiSmokeHarness
             }
             finally { await repository.SaveAsync(prior, "qa_fixture", () => { }); }
         }
+        private static async Task VerifyQueueFeedbackAsync(PrinterSettingsViewModel vm)
+        {
+            var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reader = new SingleFlightDiagnostic<PrinterQueueDiagnostic>();
+            vm.ReadQueueAsync = name => reader.RunAsync(name, () =>
+            {
+                pending.Task.GetAwaiter().GetResult();
+                return new PrinterQueueDiagnostic
+                {
+                    QueueName = name, DriverName = "QA_DRIVER", PortName = "USB001", Available = true,
+                    Status = WindowsSpoolerPrinterInventory.PrinterStatusPaperOut, JobsAvailable = true, JobCount = 7
+                };
+            }, TimeSpan.FromSeconds(2));
+            vm.PrinterName = "QA_A";
+            var stale = vm.ReadQueueDiagnosticsAsync();
+            await System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeAsync(() => { });
+            Require(!stale.IsCompleted, "diagnostics blocked the dispatcher");
+            vm.PrinterName = "QA_B";
+            vm.PrinterName = "QA_A";
+            pending.SetResult(true);
+            await stale;
+            Require(vm.DiagnosticDetails == "", "late result survived a selection change");
+            await vm.ReadQueueDiagnosticsAsync();
+            foreach (var token in new[] { "QA_A", "QA_DRIVER", "USB001", PosLocalization.T("printer.paperOut"), "7" })
+                Require(vm.DiagnosticDetails.Contains(token), "queue detail missing " + token);
+            var version = vm.SelectionVersion;
+            vm.PrinterName = "QA_B";
+            vm.RecordTestResult(version, "STALE_TEST");
+            Require(vm.DiagnosticDetails == "" && !vm.TestPrintStatusMessage.Contains("STALE_TEST"), "stale queue feedback");
+        }
+
         private static async Task CheckHardwareOutputAuthorizationAsync(PosWorkflowService service)
         {
             var safeStart = typeof(Win7POS.Wpf.App).GetProperty("IsSafeStart", BindingFlags.Static | BindingFlags.NonPublic);
@@ -139,12 +171,50 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 allowedInventory.SetResult(inventory);
                 await allowed;
                 Require(printer.PrintCalls == 1 && printer.DrawerCalls == 0, "authorized hardware test lost its single effect");
+                await VerifyQueueFailuresAsync(service, receiptSettings, printer);
             }
             finally
             {
                 receiptField.SetValue(service, originalPrinter);
                 setter.Invoke(null, new object[] { originalSafeStart });
             }
+        }
+
+        private static async Task VerifyQueueFailuresAsync(PosWorkflowService service, PosPrinterSettings settings, FixtureReceiptPrinter printer)
+        {
+            var map = typeof(WindowsPrinterDiscovery).GetMethod("CreateFromSpooler", BindingFlags.Static | BindingFlags.NonPublic);
+            InstalledPrinterInfo Queue(string name, uint status = 0, string driver = "QA_DRIVER", string port = "USB001")
+                => (InstalledPrinterInfo)map.Invoke(null, new object[] { new WindowsSpoolerPrinterInfo
+                {
+                    Name = name, Status = status, DriverName = driver, PortName = port, DetailsAvailable = true, HasDevMode = true
+                }, "OTHER_DEFAULT" });
+            settings.AllowWindowsDefault = true;
+            var target = settings.PrinterName;
+            var other = Queue("OTHER_DEFAULT");
+            var good = Queue(target);
+            var prior = service.DiscoverPrinters;
+            try
+            {
+                foreach (var invalid in new[] { null, Queue(target, driver: ""), Queue(target, port: "FILE:"),
+                    Queue(target, WindowsSpoolerPrinterInventory.PrinterStatusOffline),
+                    Queue(target, WindowsSpoolerPrinterInventory.PrinterStatusPaused),
+                    Queue(target, WindowsSpoolerPrinterInventory.PrinterStatusPaperOut) })
+                {
+                    service.DiscoverPrinters = () => new[] { other, invalid };
+                    await RequireDeniedAsync(() => service.TestReceiptPrinterAsync(settings, "fixture", false, () => { }));
+                }
+                service.DiscoverPrinters = () => new[] { other, good };
+                await service.GetInstalledPrintersAsync();
+                service.DiscoverPrinters = () => throw new InvalidOperationException("QA spooler stopped");
+                await RequireDeniedAsync(() => service.TestReceiptPrinterAsync(settings, "fixture", true, () => { }));
+                Require(printer.PrintCalls == 1, "stale inventory, virtual queue or changed default received a job");
+                service.DiscoverPrinters = () => new[] { other, good };
+                var sample = await service.BuildPrinterTestReceiptAsync(true);
+                await service.TestReceiptPrinterAsync(settings, sample, true, () => { });
+                Require(printer.PrintCalls == 2 && printer.LastName == target && printer.LastText == sample &&
+                    printer.DrawerCalls == 0, "explicit reconnect test changed destination or payload");
+            }
+            finally { service.DiscoverPrinters = prior; }
         }
 
         private static async Task RequireDeniedAsync(Func<Task> operation)
@@ -159,7 +229,14 @@ namespace Win7POS.Wpf.UiSmokeHarness
         {
             public int PrintCalls { get; private set; }
             public int DrawerCalls { get; private set; }
-            public Task PrintAsync(string text, ReceiptPrintOptions options) { PrintCalls++; return Task.CompletedTask; }
+            public string LastName, LastText;
+            public Task PrintAsync(string text, ReceiptPrintOptions options)
+            {
+                LastName = options.PrinterName;
+                LastText = text;
+                PrintCalls++;
+                return Task.CompletedTask;
+            }
             public Task OpenCashDrawerAsync(ReceiptPrintOptions options) { DrawerCalls++; return Task.CompletedTask; }
         }
 

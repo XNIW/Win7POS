@@ -79,6 +79,8 @@ namespace Win7POS.Wpf.Pos
         private readonly SemaphoreSlim _cartViewModeWriteGate = new SemaphoreSlim(1, 1);
         private readonly object _printerDiscoverySync = new object();
         private Task<IReadOnlyList<InstalledPrinterInfo>> _printerDiscoveryTask;
+        internal Func<IReadOnlyList<InstalledPrinterInfo>> DiscoverPrinters { get; set; }
+            = WindowsPrinterDiscovery.GetInstalledPrinters;
         private IReadOnlyList<InstalledPrinterInfo> _lastPrinterDiscovery = new List<InstalledPrinterInfo>();
 
         private const int PrinterDiscoveryTimeoutMilliseconds = 5000;
@@ -299,7 +301,7 @@ namespace Win7POS.Wpf.Pos
                 {
                     _printerDiscoveryTask = Task.Run<IReadOnlyList<InstalledPrinterInfo>>(() =>
                     {
-                        var discovered = WindowsPrinterDiscovery.GetInstalledPrinters();
+                        var discovered = DiscoverPrinters();
                         var freshSnapshot = ClonePrinterInventory(discovered, isFresh: true);
                         lock (_printerDiscoverySync)
                         {
@@ -1677,15 +1679,16 @@ namespace Win7POS.Wpf.Pos
             {
                 try
                 {
-                    await PrintReceiptTextAsync(useReceipt42 ? result.Receipt42 : result.Receipt32,
+                    var submission = await PrintReceiptTextAsync(useReceipt42 ? result.Receipt42 : result.Receipt32,
                         useReceipt42, "REFUND_" + result.RefundSaleCode, automaticAfterSale: true).ConfigureAwait(false);
+                    submission.RequireQueued();
                     result.PrintStatus = RefundPrintStatus.Accepted;
                 }
                 catch (Exception printEx)
                 {
                     _logger.LogError(printEx, "POS refund print failed");
                     result.PrintStatus = RefundPrintStatus.Failed;
-                    result.PrintError = printEx.Message;
+                    result.PrintError = PosPrintResult.Failure(printEx).Message;
                 }
             }
 
@@ -2020,29 +2023,31 @@ namespace Win7POS.Wpf.Pos
 
         public async Task<PosPrintResult> PrintReceiptBySaleIdAsync(long saleId, bool use42)
         {
-            var preview = await GetReceiptPreviewBySaleIdAsync(saleId, use42).ConfigureAwait(true);
-            if (string.IsNullOrWhiteSpace(preview))
-                return new PosPrintResult();
-            var detail = await GetSaleDetailsAsync(saleId).ConfigureAwait(true);
-            var fileTag = string.IsNullOrWhiteSpace(detail?.Sale?.Code)
-                ? "SALE_ID_" + saleId.ToString(CultureInfo.InvariantCulture)
-                : "SALE_" + detail.Sale.Code;
-            return await PrintReceiptTextAsync(preview, use42, fileTag, explicitUserAction: true).ConfigureAwait(true);
+            var saved = await ReadSavedReceiptAsync(saleId, use42).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(saved.Text))
+                throw new InvalidOperationException(PosLocalization.T("pos.status.receiptUnavailable"));
+            return await PrintReceiptTextAsync(saved.Text, use42, "SALE_" + saved.Code, explicitUserAction: true).ConfigureAwait(false);
         }
 
         public async Task<string> GetReceiptPreviewBySaleIdAsync(long saleId, bool use42)
+        {
+            return (await ReadSavedReceiptAsync(saleId, use42).ConfigureAwait(false)).Text;
+        }
+
+        private async Task<(string Text, string Code)> ReadSavedReceiptAsync(long saleId, bool use42)
         {
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
                 var sale = await _sales.GetByIdAsync(saleId).ConfigureAwait(false);
-                if (sale == null) return string.Empty;
+                if (sale == null) return (string.Empty, string.Empty);
                 var lines = await _sales.GetLinesBySaleIdAsync(saleId).ConfigureAwait(false);
                 var completed = new SaleCompleted(sale, lines);
                 var shop = await GetReceiptShopInfoNoLockAsync(sale).ConfigureAwait(false);
-                if (sale.Kind == (int)SaleKind.Refund)
-                    return BuildRefundReceiptPreview(completed, use42, shop);
-                return BuildReceiptPreview(completed, use42, shop);
+                var text = sale.Kind == (int)SaleKind.Refund
+                    ? BuildRefundReceiptPreview(completed, use42, shop)
+                    : BuildReceiptPreview(completed, use42, shop);
+                return (text, sale.Code);
             }
             finally
             {
@@ -2052,26 +2057,18 @@ namespace Win7POS.Wpf.Pos
 
         public async Task<string> GetLastReceiptPreviewAsync(bool use42)
         {
-            await _gate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (_lastCompletedSale == null)
-                    return string.Empty;
-                var shop = await GetReceiptShopInfoNoLockAsync(_lastCompletedSale.Sale).ConfigureAwait(false);
-                return BuildReceiptPreview(_lastCompletedSale, use42, shop);
-            }
-            finally
-            {
-                _gate.Release();
-            }
+            return (await ReadLastReceiptAsync(use42).ConfigureAwait(false)).Text;
         }
 
-        public async Task<string> GetLastSaleCodeAsync()
+        internal async Task<(string Text, string Code)> ReadLastReceiptAsync(bool use42)
         {
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
-                return _lastCompletedSale?.Sale?.Code ?? string.Empty;
+                if (_lastCompletedSale == null)
+                    return (string.Empty, string.Empty);
+                var shop = await GetReceiptShopInfoNoLockAsync(_lastCompletedSale.Sale).ConfigureAwait(false);
+                return (BuildReceiptPreview(_lastCompletedSale, use42, shop), _lastCompletedSale.Sale.Code);
             }
             finally
             {
@@ -2270,6 +2267,8 @@ namespace Win7POS.Wpf.Pos
             bool explicitUserAction = false)
         {
             PrinterHardwareSafety.DemandHardwareOutputAllowed();
+            if (string.IsNullOrWhiteSpace(receiptText))
+                throw new InvalidOperationException(PosLocalization.T("printer.receiptTextEmpty"));
             // Queue discovery and the physical spooler operation stay outside the
             // POS gate: a driver stall must not serialize the rest of the POS.
             var installedPrinters = await GetInstalledPrintersAsync().ConfigureAwait(false);
@@ -2292,7 +2291,7 @@ namespace Win7POS.Wpf.Pos
             }
 
             await _receiptPrinter.PrintAsync(printRequest.ReceiptText, printRequest.Options).ConfigureAwait(false);
-            return printRequest.Result;
+            return PosPrintResult.Queued(printRequest.Options.PrinterName);
         }
 
         public async Task<PosWorkflowSnapshot> GetSnapshotAsync()
@@ -2655,8 +2654,7 @@ namespace Win7POS.Wpf.Pos
                     CharactersPerLine = use42 ? 42 : 32,
                     SaleCodeForBarcode = ExtractSaleCodeForBarcode(fileTag),
                     UseReceiptHeaderStyle = !isFiscalPrint
-                },
-                Result = new PosPrintResult()
+                }
             };
         }
 
@@ -2798,7 +2796,7 @@ namespace Win7POS.Wpf.Pos
                     requestedName));
             }
 
-            if (!resolved.IsAvailable)
+            if (!resolved.IsAvailable || resolved.IsOffline || resolved.IsPaused)
             {
                 throw new InvalidOperationException(PosLocalization.Current.Format(
                     "printer.saleSavedPrinterUnavailable",
@@ -2898,7 +2896,10 @@ namespace Win7POS.Wpf.Pos
             }
 
             var first = char.ToUpperInvariant(normalized[0]);
-            return (first == 'V' || first == 'R') && normalized.Skip(1).Any(char.IsDigit);
+            if (first != 'V' && first != 'R') return false;
+            // Base36 timestamps and suffixes can both consist entirely of letters.
+            return normalized.Skip(1).Any(char.IsDigit) ||
+                   (normalized.Length == 12 && normalized.Skip(1).All(c => c >= 'A' && c <= 'Z'));
         }
 
         private static string EscapeCsv(string value)
@@ -2910,7 +2911,6 @@ namespace Win7POS.Wpf.Pos
         {
             public string ReceiptText { get; set; }
             public ReceiptPrintOptions Options { get; set; }
-            public PosPrintResult Result { get; set; }
         }
 
         private sealed class PendingSaleAttempt
@@ -3170,10 +3170,6 @@ namespace Win7POS.Wpf.Pos
         public string Receipt42 { get; set; } = string.Empty;
         public string Receipt32 { get; set; } = string.Empty;
         public PosWorkflowSnapshot Snapshot { get; set; } = new PosWorkflowSnapshot();
-    }
-
-    public sealed class PosPrintResult
-    {
     }
 
     public sealed class SaleDetailResult

@@ -11,16 +11,16 @@
        DialogBorderBrush="#D9CEE8"
        WindowStartupLocation="Manual"
        SizeToContent="Manual"
-       Width="420"
-       Height="620"
-       MinWidth="420"
-       MinHeight="620"
+       Width="640"
+       Height="420"
+       MinWidth="640"
+       MinHeight="420"
        ResizeMode="NoResize"
        ShowInTaskbar="False">
     <Grid Margin="0" Background="#F1EDF7">
         <Grid.Resources>
             <ControlTemplate x:Key="RoundedToggleTemplate" TargetType="ToggleButton">
-                <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9">
+                <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="4,7">
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <ControlTemplate.Triggers>
@@ -52,7 +52,8 @@
                 </Style.Triggers>
             </Style>
             <Style x:Key="KeypadBtn" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
-                <Setter Property="Height" Value="40"/>
+                <Setter Property="MinHeight" Value="40"/>
+                <Setter Property="Padding" Value="2"/>
                 <Setter Property="Margin" Value="2"/>
                 <Setter Property="FontSize" Value="17"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
@@ -61,74 +62,71 @@
             </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0"
-                   Text="{loc:Loc discount.title}"
-                   Style="{StaticResource DialogTitleStyle}"/>
-
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
-            <ToggleButton x:Name="PercentToggle" Content="{loc:Loc discount.percent}" MinWidth="120" Height="36" Margin="0,0,6,0"
-                         IsChecked="{Binding IsPercentMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         Style="{StaticResource DiscountToggleStyle}"
-                         Checked="Tab_Checked"/>
-            <ToggleButton x:Name="ImportoToggle" Content="{loc:Loc discount.amount}" MinWidth="120" Height="36"
-                         IsChecked="{Binding IsAmountMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         Style="{StaticResource DiscountToggleStyle}"
-                         Checked="Tab_Checked"/>
-        </StackPanel>
-
-        <Border Grid.Row="2" Margin="0,0,0,10" Padding="12" CornerRadius="8" Background="#FCFBFE" BorderBrush="#E4DBEF" BorderThickness="1"
-                Visibility="{Binding ShowPreview, Converter={StaticResource BoolToVis}}">
-            <Border.Resources>
-                <Style TargetType="TextBlock">
-                    <Setter Property="VerticalAlignment" Value="Center"/>
-                </Style>
-            </Border.Resources>
-            <StackPanel>
-                <TextBlock Text="{Binding ScopeText}" FontSize="13" FontWeight="SemiBold" Foreground="#5E3F86"/>
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                    <TextBlock Text="{Binding OriginalPriceDisplay}" Foreground="#999" FontSize="14" TextDecorations="Strikethrough"/>
-                    <TextBlock Text="  →  " FontSize="14" Foreground="#AAA"/>
-                    <TextBlock Text="{Binding PreviewFinalPriceDisplay}" FontSize="20" FontWeight="Bold" Foreground="#2E2E2E"/>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*"/>
+                <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+            <ScrollViewer Margin="0,0,10,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock
+                               Text="{loc:Loc discount.title}"
+                               Style="{StaticResource DialogTitleStyle}"/>
+                    <UniformGrid Columns="2" Margin="0,0,0,10">
+                        <ToggleButton x:Name="PercentToggle" Content="{loc:Loc discount.percent}" Height="36" Margin="0,0,6,0"
+                                     IsChecked="{Binding IsPercentMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DiscountToggleStyle}"
+                                     Checked="Tab_Checked"/>
+                        <ToggleButton x:Name="ImportoToggle" Content="{loc:Loc discount.amount}" Height="36"
+                                     IsChecked="{Binding IsAmountMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DiscountToggleStyle}"
+                                     Checked="Tab_Checked"/>
+                    </UniformGrid>
+                    <StackPanel Margin="0,0,0,10">
+                        <TextBox x:Name="ValueBox" MinHeight="50" FontSize="22" Padding="12,6" Margin="0,0,0,4"
+                                 Style="{StaticResource ModernTextBoxStyle}"
+                                 Text="{Binding ValueText, UpdateSourceTrigger=PropertyChanged}"
+                                 HorizontalContentAlignment="Right" VerticalContentAlignment="Center"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#8873A4"
+                                   Text="{loc:Loc discount.percentHelp}"
+                                   Visibility="{Binding IsPercentMode, Converter={StaticResource BoolToVis}}"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#8873A4"
+                                   Text="{loc:Loc discount.amountHelp}"
+                                   Visibility="{Binding IsAmountMode, Converter={StaticResource BoolToVis}}"/>
+                    </StackPanel>
+                    <Border Margin="0,0,0,10" Padding="8" CornerRadius="8" Background="#FCFBFE" BorderBrush="#E4DBEF" BorderThickness="1"
+                            Visibility="{Binding ShowPreview, Converter={StaticResource BoolToVis}}">
+                        <Border.Resources>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                            </Style>
+                        </Border.Resources>
+                        <StackPanel>
+                            <TextBlock Text="{Binding ScopeText}" TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold" Foreground="#5E3F86"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock Text="{Binding OriginalPriceDisplay}" Foreground="#999" FontSize="14" TextDecorations="Strikethrough"/>
+                                <TextBlock Text="  →  " FontSize="14" Foreground="#AAA"/>
+                                <TextBlock Text="{Binding PreviewFinalPriceDisplay}" FontSize="20" FontWeight="Bold" Foreground="#2E2E2E"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                        Visibility="{Binding HasPreviewDiscount, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding PreviewDiscountPercentDisplay}" Foreground="#8B6914" FontWeight="SemiBold"/>
+                                <TextBlock Text="  "/>
+                                <TextBlock Text="{Binding PreviewDiscountAmountDisplay}" Foreground="#8873A4"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                <TextBlock Text="{loc:Loc discount.lineTotal}"/>
+                                <TextBlock Text="{Binding PreviewFinalLineTotalDisplay}" Margin="8,0,0,0" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
-                            Visibility="{Binding HasPreviewDiscount, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{Binding PreviewDiscountPercentDisplay}" Foreground="#8B6914" FontWeight="SemiBold"/>
-                    <TextBlock Text="  "/>
-                    <TextBlock Text="{Binding PreviewDiscountAmountDisplay}" Foreground="#8873A4"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                    <TextBlock Text="{loc:Loc discount.lineTotal}"/>
-                    <TextBlock Text="{Binding PreviewFinalLineTotalDisplay}" Margin="8,0,0,0" FontWeight="SemiBold"/>
-                </StackPanel>
-            </StackPanel>
-        </Border>
-
-        <StackPanel Grid.Row="3" Margin="0,0,0,10">
-            <TextBox x:Name="ValueBox" MinHeight="50" FontSize="22" Padding="12,6" Margin="0,0,0,4"
-                     Style="{StaticResource ModernTextBoxStyle}"
-                     Text="{Binding ValueText, UpdateSourceTrigger=PropertyChanged}"
-                     HorizontalContentAlignment="Right" VerticalContentAlignment="Center"/>
-            <TextBlock FontSize="11" Foreground="#8873A4"
-                       Text="{loc:Loc discount.percentHelp}"
-                       Visibility="{Binding IsPercentMode, Converter={StaticResource BoolToVis}}"/>
-            <TextBlock FontSize="11" Foreground="#8873A4"
-                       Text="{loc:Loc discount.amountHelp}"
-                       Visibility="{Binding IsAmountMode, Converter={StaticResource BoolToVis}}"/>
-        </StackPanel>
-
-        <Border Grid.Row="4" Height="1" Background="#E4DBEF" Margin="0,0,0,10"/>
-
-        <Grid Grid.Row="5">
-            <UniformGrid Rows="4" Columns="3">
+            </ScrollViewer>
+            <UniformGrid Grid.Column="1" Rows="4" Columns="3">
                 <Button Content="7" Style="{StaticResource KeypadBtn}"
                     Command="{Binding DigitCommand}" CommandParameter="7"/>
                 <Button Content="8" Style="{StaticResource KeypadBtn}"
@@ -156,48 +154,34 @@
             </UniformGrid>
         </Grid>
 
-        <Grid Grid.Row="6" Margin="{StaticResource DialogFooterMargin}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <Grid Grid.Row="0" Margin="0,0,0,4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0"
-                           Text="{Binding ScopeText}"
+        <Grid Grid.Row="1" Margin="{StaticResource DialogFooterMargin}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPercentMode}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <TextBlock Text="{loc:Loc discount.wholeCart}"
                            VerticalAlignment="Center"
                            Margin="0,0,8,0"
                            FontSize="12"
-                           FontWeight="SemiBold"
-                           Foreground="#5E3F86"
-                           TextWrapping="Wrap"/>
-                <StackPanel Grid.Column="1"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <StackPanel.Style>
-                        <Style TargetType="StackPanel">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsPercentMode}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </StackPanel.Style>
-                    <TextBlock Text="{loc:Loc discount.wholeCart}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,8,0"
-                               FontSize="12"
-                               Foreground="#5E3F86"/>
-                    <ToggleButton Style="{StaticResource TinyToggleSwitchStyle}"
-                                  IsChecked="{Binding ApplyToWholeCart, Mode=TwoWay}"
-                                  VerticalAlignment="Center"/>
-                </StackPanel>
-            </Grid>
-            <StackPanel Grid.Row="1"
+                           Foreground="#5E3F86"/>
+                <ToggleButton Style="{StaticResource TinyToggleSwitchStyle}"
+                              IsChecked="{Binding ApplyToWholeCart, Mode=TwoWay}"
+                              VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1"
                         Orientation="Horizontal"
                         HorizontalAlignment="Right">
                 <Button Margin="0,0,8,0" IsCancel="True"

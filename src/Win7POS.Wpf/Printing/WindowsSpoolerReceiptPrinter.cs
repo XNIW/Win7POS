@@ -14,6 +14,13 @@ using Win7POS.Wpf.Localization;
 
 namespace Win7POS.Wpf.Printing
 {
+    // After entering Print the driver may already have accepted some pages.
+    internal sealed class PrintSubmissionException : InvalidOperationException
+    {
+        internal PrintSubmissionException(Exception cause)
+            : base(PosLocalization.T("printer.uncertain"), cause) { }
+    }
+
     public sealed class WindowsSpoolerReceiptPrinter : IReceiptPrinter
     {
         private static readonly FileLogger _logger = new FileLogger("WindowsSpoolerReceiptPrinter");
@@ -495,8 +502,10 @@ namespace Win7POS.Wpf.Printing
                             barcodePrinted);
                     };
 
+                    var cancelled = false;
                     doc.EndPrint += (s, e) =>
                     {
+                        cancelled = e.Cancel;
                         if (font != null) font.Dispose();
                         font = null;
                         if (headerFont != null) headerFont.Dispose();
@@ -508,7 +517,16 @@ namespace Win7POS.Wpf.Printing
                         bodyFormat = null;
                     };
 
-                    doc.Print();
+                    doc.PrintController = new StandardPrintController();
+                    try
+                    {
+                        doc.Print();
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new PrintSubmissionException(ex);
+                    }
+                    if (cancelled) throw new PrintSubmissionException(new OperationCanceledException());
                 }
                 finally
                 {

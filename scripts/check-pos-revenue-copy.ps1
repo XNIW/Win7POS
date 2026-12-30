@@ -43,7 +43,12 @@ if ($paymentCopy -notmatch "La carta non può superare il saldo da pagare") { Fa
 if ($workflow -notmatch "CardAmountMinor > Math\.Max\(0, totalMinor - CashAmountMinor\)") { Fail "workflow must reject card over residual balance" } else { Pass "workflow rejects card over residual balance" }
 if (($paymentVm + $fiscalRenderer) -match "REF\. VENDEDOR|Dirección: Santiago|Giro: VENTA PRENDAS") { Fail "hardcoded fiscal literals remain in boleta preview" } else { Pass "hardcoded fiscal literals absent" }
 if ($fiscalRenderer -notmatch "BusinessGiro" -or $fiscalRenderer -notmatch "LegalRepresentativeRut") { Fail "boleta preview must use official shop fiscal fields" } else { Pass "boleta preview uses official shop fiscal fields" }
-if ($registerCopy -notmatch "Documento: boleta stampata" -or $registerCopy -notmatch "Non stampata \(contanti\)" -or $registerCopy -notmatch "Non stampata \(policy carta\)") { Fail "register detail document status copy missing" } else { Pass "register document status copy present" }
+if ($registerCopy -notmatch "Boleta segnata come inviata" -or
+    $registerCopy -notmatch "Invio boleta non confermato \(contanti\)" -or
+    $registerCopy -notmatch "Boleta esclusa \(solo carta\)" -or
+    $registerCopy -match "Documento: boleta stampata") {
+    Fail "register detail must distinguish recorded submission, unknown cash outcome and card-only policy"
+} else { Pass "register document status does not claim physical delivery" }
 if ($workflow -notmatch "document_status" -or
     $workflow -notmatch "pdf_printed" -or
     $workflow -notmatch "boleta_termica_stampata" -or
