@@ -115,6 +115,7 @@ Check-RunnerRejection 'timer-wakeup-without-control' @{Mode='Qualification';Diag
 Check-RunnerRejection 'legacy-progress-qualification' @{Mode='Qualification';SoakMinutes=3;DiagnosticLegacyImageProgress=$true} 'requires full Diagnostic'
 Check-RunnerRejection 'legacy-progress-minimal' @{Mode='Diagnostic';SoakMinutes=3;DiagnosticLegacyImageProgress=$true;DiagnosticTimerControl=$true} 'requires full Diagnostic'
 Check-RunnerRejection 'execution-capture-qualification' @{Mode='Qualification';DiagnosticScanCount=5;DiagnosticExecutionCapture=$true} 'requires short Diagnostic'
+Check-RunnerRejection 'execution-capture-without-short' @{Mode='Diagnostic';SoakMinutes=1;DiagnosticExecutionCapture=$true} 'requires short Diagnostic'
 Check-RunnerRejection 'execution-capture-observer-off' @{Mode='Diagnostic';DiagnosticScanCount=5;DiagnosticExecutionCapture=$true;DisableObserver=$true} 'requires short Diagnostic'
 Check-RunnerRejection 'legacy-setup-qualification' @{Mode='Qualification';DiagnosticScanCount=5;DiagnosticLegacyFixtureSetup=$true} 'requires short Diagnostic'
 Check-RunnerRejection 'legacy-setup-without-short' @{Mode='Diagnostic';DiagnosticLegacyFixtureSetup=$true} 'requires short Diagnostic'
