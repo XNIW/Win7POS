@@ -1396,6 +1396,7 @@ namespace Win7POS.Wpf.Pos
                 return new PosSaleResult
                 {
                     SaleId = sale.Id,
+                    OperatorId = sale.OperatorId,
                     SaleCode = sale.Code,
                     TotalMinor = sale.Total,
                     PaidMinor = sale.PaidCash + sale.PaidCard,
@@ -3161,6 +3162,7 @@ namespace Win7POS.Wpf.Pos
 
     public sealed class PosSaleResult
     {
+        internal int? OperatorId { get; set; }
         public long SaleId { get; set; }
         public string SaleCode { get; set; } = string.Empty;
         public long TotalMinor { get; set; }

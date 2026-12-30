@@ -375,11 +375,46 @@ namespace Win7POS.Wpf.Pos
         public ICommand SuspendCartCommand { get; }
         public ICommand RecoverCartCommand { get; }
         public ICommand OpenUserManagementCommand { get; }
+
+        // Keep only the latest incident in this checkout. Never replay a print job.
+        private (string Code, int? OperatorId, int? QueuedNumber, bool Uncertain)? _printCheck;
+        public ICommand RecallPrintCheckCommand { get; }
+        public bool HasPrintCheck => _printCheck.HasValue && CanRecallPrintCheck(_printCheck.Value.OperatorId);
+
+        private bool CanRecallPrintCheck(int? operatorId) => operatorId.HasValue &&
+            operatorId == _operatorSession?.CurrentUser?.Id &&
+            _permissionService.Has(PermissionCodes.RegisterView) && _permissionService.Has(PermissionCodes.PosReprintReceipt);
+
+        private void RecallPrintCheck()
+        {
+            if (!(_printCheck is { } check) || !CanRecallPrintCheck(check.OperatorId)) return;
+            var advice = check.Code;
+            if (check.Uncertain) advice += " · " + PosLocalization.T("printer.uncertain");
+            if (check.QueuedNumber.HasValue)
+                advice += " · " + PosLocalization.F("printer.fiscalPrintedStatusSaveWarning", check.QueuedNumber.Value);
+            SetStatus(advice, PosNoticeSeverity.Warning);
+        }
+
+        private void ClearPrintCheck()
+        {
+            _printCheck = null;
+            OnPropertyChanged(nameof(HasPrintCheck));
+        }
+
         public ICommand DismissStatusToastCommand { get; }
         public ICommand StatusToastDetailsCommand { get; }
 
         /// <summary>Crea un ViewModel per la schermata Chiusura cassa (pagina integrata).</summary>
         public Dialogs.DailyReportViewModel CreateDailyReportViewModel() => DailyReportComposition.Create(_service, _overrideAuthService, _permissionService, _operatorSession as OperatorSession, RequestFocusBarcode, commercialView: () => this);
+
+        private readonly Func<PaymentViewModel, Task<bool>> _presentPayment;
+
+        internal PosViewModel(PosWorkflowService service, IPermissionService permissionService,
+            OperatorSession operatorSession, Func<PaymentViewModel, Task<bool>> presentPayment)
+            : this(service, permissionService: permissionService, operatorSession: operatorSession)
+        {
+            _presentPayment = presentPayment ?? throw new ArgumentNullException(nameof(presentPayment));
+        }
 
         /// <summary>Costruttore con dipendenze iniettate. Se null, usa istanze di default (compatibilità designer XAML).</summary>
         public PosViewModel(PosWorkflowService service = null, FileLogger logger = null, IPermissionService permissionService = null, IOperatorSession operatorSession = null, IOverrideAuthService overrideAuthService = null, Win7POS.Data.Repositories.UserRepository userRepo = null)
@@ -399,6 +434,8 @@ namespace Win7POS.Wpf.Pos
                 IsStatusToastVisible = false;
             };
             _statusToastTimer.Tick += _statusToastTickHandler;
+            RecallPrintCheckCommand = new RelayCommand(_ => RecallPrintCheck());
+            if (_operatorSession != null) _operatorSession.SessionChanged += ClearPrintCheck;
             DismissStatusToastCommand = new RelayCommand(_ => DismissStatusToast());
             StatusToastDetailsCommand = new RelayCommand(_ => ShowStatusToastDetails());
 
@@ -909,6 +946,7 @@ namespace Win7POS.Wpf.Pos
                 CreatedAtMs = UnixTime.NowMs(),
                 CartLines = _paymentReceiptDraftLines,
                 UseReceipt42 = UseReceipt42,
+                ReceiptEnabled = _printerSettings.ReceiptEnabled,
                 DefaultPrint = _printerSettings.ReceiptEnabled && _printerSettings.AutoPrint,
                 ShopInfo = shop,
                 NextBoletaNumber = nextBoleta
@@ -931,8 +969,8 @@ namespace Win7POS.Wpf.Pos
             bool ok;
             try
             {
-                var mainWindow = DialogOwnerHelper.GetSafeOwner() as MainWindow;
-                if (mainWindow == null)
+                var mainWindow = _presentPayment == null ? DialogOwnerHelper.GetSafeOwner() as MainWindow : null;
+                if (mainWindow == null && _presentPayment == null)
                 {
                     _logger.LogError(null, "MainWindow not available for payment screen.");
                     SetStatus(PosLocalization.Current.Text("pos.status.mainWindowUnavailable"), PosNoticeSeverity.Error);
@@ -940,7 +978,8 @@ namespace Win7POS.Wpf.Pos
                     RequestFocusBarcode();
                     return;
                 }
-                ok = await mainWindow.ShowPaymentScreenAsync(vm).ConfigureAwait(true);
+                ok = await (_presentPayment != null ? _presentPayment(vm) : mainWindow.ShowPaymentScreenAsync(vm))
+                    .ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -1049,6 +1088,8 @@ namespace Win7POS.Wpf.Pos
             var heading = PosLocalization.F("pos.status.paymentOk", sale.SaleCode);
             var fiscal = PosLocalization.T("printer.notRequested");
             var warning = receipt.NeedsAttention || !string.IsNullOrEmpty(vm.DrawerWarning);
+            var uncertain = receipt.Outcome == PrintOutcome.Uncertain;
+            int? queuedWithoutFlag = null;
             var fiscalBoletaPrinted = false;
             if (vm.AutoPrintFiscalBoleta)
             {
@@ -1064,8 +1105,9 @@ namespace Win7POS.Wpf.Pos
                     _logger.LogError(fiscalPrintEx, "Fiscal submission failed after commit. saleCode=" +
                         sale.SaleCode + " boletaNumber=" + vm.NextBoletaNumber);
                     heading = PosLocalization.F("pos.status.paymentOkFiscalPrintFailed", sale.SaleCode, vm.NextBoletaNumber);
-                    fiscal = PosLocalization.F("printer.fiscalSaleSavedPrintWarning", vm.NextBoletaNumber,
-                        PosPrintResult.Failure(fiscalPrintEx).Message);
+                    var failure = PosPrintResult.Failure(fiscalPrintEx);
+                    uncertain |= failure.Outcome == PrintOutcome.Uncertain;
+                    fiscal = PosLocalization.F("printer.fiscalSaleSavedPrintWarning", vm.NextBoletaNumber, failure.Message);
                 }
             }
 
@@ -1081,8 +1123,15 @@ namespace Win7POS.Wpf.Pos
                     warning = true;
                     _logger.LogError(fiscalStatusEx, "Boleta queued but status persistence failed. saleCode=" +
                         sale.SaleCode + " boletaNumber=" + vm.NextBoletaNumber);
+                    queuedWithoutFlag = vm.NextBoletaNumber;
                     fiscal = PosLocalization.F("printer.fiscalPrintedStatusSaveWarning", vm.NextBoletaNumber);
                 }
+            }
+
+            if (uncertain || queuedWithoutFlag.HasValue)
+            {
+                _printCheck = (sale.SaleCode, sale.OperatorId, queuedWithoutFlag, uncertain);
+                OnPropertyChanged(nameof(HasPrintCheck));
             }
 
             var message = PosLocalization.F("printer.paymentSummary", heading, receipt.Message, fiscal);
@@ -2736,6 +2785,7 @@ namespace Win7POS.Wpf.Pos
         public void Dispose()
         {
             SettingsRepository.SettingsChanged -= OnSettingsCommitted;
+            if (_operatorSession != null) _operatorSession.SessionChanged -= ClearPrintCheck;
             if (_disposed) return;
             _disposed = true;
             _cartProductImageLifetime.Cancel();

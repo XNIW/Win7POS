@@ -419,7 +419,15 @@
         <!-- Destra: Inserimento / Scanner (solo BarcodeBox + Sconto + Add) -->
         <Border Grid.Row="0" Grid.Column="1" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="14" Background="{StaticResource BackgroundLightBrush}" CornerRadius="8" Margin="0,0,0,0">
             <StackPanel x:Name="PosToolActionsPanel">
-                <TextBlock Text="{loc:Loc pos.cart.scannerTitle}" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,12"/>
+                <DockPanel Margin="0,0,0,6" MinHeight="24">
+                    <Button DockPanel.Dock="Right" Command="{Binding RecallPrintCheckCommand}"
+                            AutomationProperties.AutomationId="Pos.RecallPrintCheck"
+                            Content="{loc:Loc printer.checkLast}" Background="#FFF2D6" Foreground="#713C00"
+                            FontSize="12" FontWeight="SemiBold" Padding="6,2" MinHeight="24"
+                            Visibility="{Binding HasPrintCheck, Converter={StaticResource BoolToVis}}"/>
+                    <TextBlock Text="{loc:Loc pos.cart.scannerTitle}" FontWeight="SemiBold" FontSize="14"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
                 <TextBlock Text="{loc:Loc pos.cart.barcode}" FontSize="12" Foreground="#6B5B73" Margin="0,0,0,6"/>
                 <TextBox x:Name="BarcodeBox"
                          AutomationProperties.AutomationId="Pos.BarcodeInput"

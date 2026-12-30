@@ -137,8 +137,134 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 }
                 await VerifyPartialReturnsAsync(factory, op);
                 await VerifyPaymentDocumentsAsync(factory, op);
+                await VerifyCheckoutAsync(factory, op);
             }
             finally { setter.Invoke(null, new object[] { priorSafeStart }); }
+        }
+
+        private static async Task VerifyCheckoutAsync(SqliteConnectionFactory factory, OperatorSession op)
+        {
+            const string scan = "QA-AFTER-TIMEOUT";
+            await new ProductRepository(factory).UpsertAsync(
+                new Product { Barcode = scan, Name = scan, UnitPrice = 123 }, ProductWriteOrigin.TestFixture);
+            var permissions = new PermissionService(op);
+            foreach (var scenario in new[] { "cash", "mixed", "card", "queued", "timeout", "flag" })
+            {
+                var enabled = scenario == "queued" || scenario == "timeout" || scenario == "flag";
+                var cash = scenario == "card" ? 0 : scenario == "mixed" ? 800 : 2000;
+                var printer = new FixturePrinter();
+                if (scenario == "timeout")
+                    printer.Pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var service = new PosWorkflowService { DiscoverPrinters = Inventory };
+                typeof(PosWorkflowService).GetField("_receiptPrinter", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(service, printer);
+                await service.SetPrinterSettingsAsync(new PosPrinterSettings
+                {
+                    ReceiptEnabled = enabled, AutoPrint = false, PrinterName = "QA_REFUND_PHYSICAL",
+                    Copies = 1, CashDrawerMode = "disabled"
+                }, () => { }, "qa_fixture");
+                var before = await service.GetFiscalBoletaNumberAsync();
+                string code = null;
+                long created = 0;
+                bool defaults = false, choices = false;
+                using var pos = new PosViewModel(service, permissions, op, payment =>
+                {
+                    code = payment.SaleCode;
+                    created = payment.CreatedAtMs;
+                    defaults = payment.CashAmountMinor == 2000 && payment.CardAmountMinor == 0 &&
+                        payment.AutoPrintFiscalBoleta && !payment.ShouldPrint && payment.NextBoletaNumber == before + 1;
+                    if (scenario == "card") payment.PayAllCardCommand.Execute(null);
+                    if (scenario == "mixed") { payment.CashReceived = "800"; payment.CardAmount = "1200"; }
+                    var expected = !enabled && cash > 0 ? PosLocalization.T("payment.boletaDisabled") : string.Empty;
+                    choices = payment.PrintWarning == expected && payment.ConfirmCommand.CanExecute(null);
+                    if (!enabled)
+                    {
+                        payment.ShouldPrint = true;
+                        choices &= payment.PrintWarning == PosLocalization.T(cash > 0 ? "payment.bothDisabled" : "payment.receiptDisabled");
+                        payment.ShouldPrint = false;
+                        choices &= payment.PrintWarning == expected;
+                    }
+                    return Task.FromResult(true);
+                });
+                pos.StartInitialize();
+                await pos.InitializationTask;
+                Require(pos.IsInitialized && permissions.Has(PermissionCodes.PosPay), "checkout initialization");
+                pos.ApplyDiscountSnapshot(await service.AddManualPriceAsync(2000));
+                using var connection = factory.Open();
+                var count = connection.ExecuteScalar<long>("SELECT COUNT(*) FROM sales");
+                if (scenario == "flag")
+                    connection.Execute("CREATE TRIGGER qa_block_flag BEFORE UPDATE OF pdf_printed ON sales BEGIN SELECT RAISE(ABORT,'QA flag'); END");
+                try
+                {
+                    var pay = (Task)typeof(PosViewModel).GetMethod("PayAsync", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(pos, null);
+                    if (printer.Pending != null)
+                    {
+                        await CartPerformanceRegressionSmoke.WaitAsync(() => printer.Started || pay.IsCompleted, "payment did not start");
+                        Require(!pay.IsCompleted && printer.Calls == 1, "slow print not reached");
+                        await service.GetSnapshotAsync();
+                        printer.Pending.SetException(new TimeoutException());
+                    }
+                    await pay;
+                }
+                finally
+                {
+                    if (scenario == "flag") connection.Execute("DROP TRIGGER qa_block_flag");
+                }
+                Require(defaults && choices && code != null && pos.StatusMessage.Contains(code), "payment defaults or outcome " + scenario);
+                var queued = scenario == "queued";
+                if (scenario == "flag")
+                    Require(pos.StatusMessage.Contains(PosLocalization.F("printer.fiscalPrintedStatusSaveWarning", before + 1)), "flag failure hidden");
+                if (scenario == "timeout")
+                {
+                    Require(pos.StatusMessage.Contains(PosLocalization.T("printer.uncertain")), "timeout hidden");
+                    pos.DismissStatusToastCommand.Execute(null);
+                    Require(!pos.IsStatusToastVisible, "toast not dismissed");
+                    pos.BarcodeInput = scan;
+                    pos.AddBarcodeCommand.Execute(null);
+                    await pos.ScannerSubmissionTask;
+                    Require(pos.Total == 123 && !pos.StatusMessage.Contains(code), "scan did not replace payment notice");
+                }
+                if (scenario == "timeout" || scenario == "flag")
+                {
+                    Require(pos.HasPrintCheck, "lost print incident " + scenario);
+                    pos.RecallPrintCheckCommand.Execute(null);
+                    var advice = scenario == "timeout" ? PosLocalization.T("printer.uncertain")
+                        : PosLocalization.F("printer.fiscalPrintedStatusSaveWarning", before + 1);
+                    Require(pos.StatusMessage.Contains(code) && pos.StatusMessage.Contains(advice), "missing print advice");
+                }
+                else Require(!pos.HasPrintCheck, "spurious uncertainty");
+                var reopened = new PosWorkflowService { DiscoverPrinters = Inventory };
+                typeof(PosWorkflowService).GetField("_receiptPrinter", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(reopened, printer);
+                var csv = await reopened.GetDailyCsvContentAsync(DateTimeOffset.FromUnixTimeMilliseconds(created).LocalDateTime.Date);
+                var rows = csv.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                Require(rows[0] == "saleId;code;kind;related_sale_id;createdAt;total;paidCash;paidCard;change;pdf_printed;document_status", "CSV schema");
+                var row = rows.Select(line => line.Split(';')).Single(columns => columns[1] == code);
+                var status = queued ? "boleta_termica_stampata" : cash == 0 ? "non_stampata_policy_carta" : "non_stampata_contanti";
+                Require(row.Length == 11 && row[9] == (queued ? "1" : "0") && row[10] == status, "CSV outcome " + scenario);
+                if (enabled) await VerifyRegisterAsync(reopened, op, code, queued);
+                Require(connection.ExecuteScalar<long>("SELECT COUNT(*) FROM sales") == count + 1 &&
+                    connection.ExecuteScalar<long>("SELECT pdf_printed FROM sales WHERE code=@code", new { code }) == (queued ? 1 : 0) &&
+                    await reopened.GetFiscalBoletaNumberAsync() == before + (cash > 0 ? 1 : 0) &&
+                    printer.Calls == (enabled ? 1 : 0) && printer.DrawerCalls == 0, "checkout effects " + scenario);
+            }
+        }
+
+        private static async Task VerifyRegisterAsync(PosWorkflowService service, OperatorSession op, string code, bool queued)
+        {
+            // The synthetic shop has no analytical time policy. Use the operator-scoped
+            // native list and the same document status formatter as the analytical detail.
+            var permissions = new PermissionService(op);
+            permissions.Demand(PermissionCodes.RegisterView, "QA register");
+            using var register = new SalesRegisterViewModel(service, true, permissions, isRefundScanMode: true,
+                canViewAll: false, forceOperatorId: op.CurrentUser.Id, operatorSession: op);
+            register.Filter = SalesRegisterFilter.Ultimi7Giorni;
+            await CartPerformanceRegressionSmoke.WaitAsync(() => !register.IsBusy, "register load");
+            var row = register.SalesList.SingleOrDefault(x => x.SaleCode == code);
+            Require(register.RegisterNumbersVisible && row != null, "authorized sale unavailable");
+            register.SelectedSale = row;
+            await CartPerformanceRegressionSmoke.WaitAsync(() => !register.IsPreviewLoading, "register detail");
+            Require(register.DetailSummary.Contains(PosLocalization.F("sales.checkBeforeReprint", code)) &&
+                register.DetailSummary.Contains(PosLocalization.T(queued ? "sales.documentPrinted" : "sales.documentNotPrintedCash")) &&
+                register.HasReceiptPreview, "persisted sale, print advice or status lost on reopen");
         }
 
         private static async Task VerifyPaymentDocumentsAsync(SqliteConnectionFactory factory, OperatorSession op)
