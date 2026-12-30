@@ -3781,31 +3781,51 @@ CREATE TABLE users (
             var options = PosDbOptions.ForPath(Path.Combine(tempRoot, "pos.db"));
             await InitializeHarnessDbAsync(options).ConfigureAwait(false);
             var factory = new SqliteConnectionFactory(options);
+            var shop = await new ShopOfficialSnapshotRepository(factory).GetAsync().ConfigureAwait(false);
+            var binding = await new CatalogShopStateRepository(factory)
+                .EnsureAndLoadCursorAsync(shop.ShopId, shop.ShopCode).ConfigureAwait(false);
+            Assert(binding.IsValid, "Restore guard fixture must have a valid shop binding.");
+            var safety = new RestoreShopSafetyRepository(factory);
+            var clean = await safety.ValidateLivePreSwapAsync(shop.ShopId, shop.ShopCode, binding.Epoch).ConfigureAwait(false);
+            Assert(clean.IsValid, "Clean synthetic database failed pre-swap validation: " + clean.Code);
             var repository = new CatalogImportOutboxRepository(factory);
             await repository.EnqueueAsync(BuildCatalogImportOutboxEntry("restore_guard", 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())).ConfigureAwait(false);
             Assert(await repository.HasUnresolvedAsync().ConfigureAwait(false), "Catalog import pending row must be unresolved for restore guard.");
+            var blocked = await safety.ValidateLivePreSwapAsync(shop.ShopId, shop.ShopCode, binding.Epoch).ConfigureAwait(false);
+            Assert(!blocked.IsValid && blocked.Code == "restore_live_catalog_outbox_unresolved",
+                "Pre-swap validation must reject the pending catalog import.");
 
             var root = FindRepoRoot();
             var workflow = ReadRepoFile(root, "src/Win7POS.Wpf/Pos/PosWorkflowService.cs");
+            var coordinator = ReadRepoFile(root, "src/Win7POS.Data/Online/SqliteRestoreCoordinator.cs");
             var atomicInstaller = ReadRepoFile(root, "src/Win7POS.Data/Online/AtomicRestoreInstaller.cs");
             var catalogRepository = ReadRepoFile(root, "src/Win7POS.Data/Online/CatalogImportOutboxRepository.cs");
-            var restoreCheck = workflow.IndexOf("_catalogImportOutbox.HasUnresolvedAsync", StringComparison.Ordinal);
-            var installIndex = workflow.IndexOf("new AtomicRestoreInstaller().InstallAsync", StringComparison.Ordinal);
-            var candidateValidationIndex = workflow.IndexOf("ValidateCandidateAsync", StringComparison.Ordinal);
-            var preBackupIndex = workflow.IndexOf("CreateDbBackupNoLockAsync(\"pos_pre_restore_\"", StringComparison.Ordinal);
-            Assert(restoreCheck >= 0, "Restore flow must check catalog import outbox.");
-            Assert(installIndex > restoreCheck, "Restore must check catalog import outbox before live DB install.");
-            Assert(candidateValidationIndex > restoreCheck && candidateValidationIndex < installIndex, "Restore candidate must be validated before live DB install.");
-            Assert(preBackupIndex > restoreCheck, "Restore must check catalog import outbox before pre-restore backup/copy flow.");
+            static void AssertRestoreOrder(string source, params string[] steps)
+            {
+                var previous = -1;
+                foreach (var step in steps)
+                {
+                    var index = source.IndexOf(step, StringComparison.Ordinal);
+                    Assert(index > previous, "Missing or out-of-order restore step: " + step);
+                    previous = index;
+                }
+            }
+
+            AssertRestoreOrder(workflow, "Task<DbRestoreResult> RestoreDbAsync(",
+                "_catalogImportOutbox.HasUnresolvedAsync", "AllocateDbBackupPath(\"pos_pre_restore_\")",
+                "new SqliteRestoreCoordinator(", "coordinator.RestoreAsync(");
+            AssertRestoreOrder(coordinator, "preparation = await StageAndValidateCandidateAsync(",
+                ".ValidateLivePreSwapAsync(", "sealedCandidate = await preparation", ".ValidateAndSealAsync(",
+                ".CreateVerifiedAsync(preBackupPath, cancellationToken)", "installer.InstallAsync(");
             Assert(
                 System.Text.RegularExpressions.Regex.IsMatch(
-                    workflow,
-                    @"InstallAsync\s*\(\s*tempRestorePath",
+                    coordinator,
+                    @"installer\.InstallAsync\s*\(\s*sealedCandidate\s*,\s*livePath\s*,\s*preBackupPath\s*,",
                     System.Text.RegularExpressions.RegexOptions.CultureInvariant),
-                "Restore must install the already-validated temporary copy.");
+                "Restore must install the validated, sealed candidate with the verified pre-restore backup.");
             Assert(
                 atomicInstaller.Contains(
-                    "File.Replace(candidatePath, liveDatabasePath, atomicRollbackPath)",
+                    "File.Replace(candidatePath, liveDatabasePath, rollbackPath)",
                     StringComparison.Ordinal) &&
                 atomicInstaller.Contains(
                     "File.Replace(rollbackPath, liveDatabasePath, null)",
