@@ -115,6 +115,29 @@ namespace Win7POS.Core.Pos
 
         public Task AddByBarcodeAsync(string barcode) => AddByBarcodeAsync(barcode, null);
 
+        // A scan may append a line, change quantity and recalculate discounts.
+        // Preserve the original line identities and order until the caller has
+        // also read the details needed to display the changed cart.
+        internal async Task<T> WithScanRollbackAsync<T>(Func<Task<T>> scan)
+        {
+            var before = _lines.Select(line => (line, line.Quantity, line.UnitPrice)).ToArray();
+            try
+            {
+                return await scan().ConfigureAwait(false);
+            }
+            catch
+            {
+                _lines.Clear();
+                foreach (var item in before)
+                {
+                    item.line.Quantity = item.Quantity;
+                    item.line.UnitPrice = item.UnitPrice;
+                    _lines.Add(item.line);
+                }
+                throw;
+            }
+        }
+
         internal async Task AddByBarcodeAsync(string barcode, int? absoluteQuantity)
         {
             if (absoluteQuantity <= 0) throw new PosException(PosErrorCode.InvalidQuantity);

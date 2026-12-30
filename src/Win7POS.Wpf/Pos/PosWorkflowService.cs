@@ -1030,13 +1030,17 @@ namespace Win7POS.Wpf.Pos
                 return await Task.Run(async () =>
                 {
                     workerWait?.Dispose();
-                    await ReconcilePendingSaleBeforeCartChangeNoLockAsync(true).ConfigureAwait(false);
+                    await ReconcilePendingSaleBeforeCartChangeNoLockAsync(false).ConfigureAwait(false);
                     var code = (barcode ?? string.Empty).Trim();
                     _logger.LogInfo("POS add barcode: " + code);
-                    using (PosScanMeasurement.Measure("product_lookup_update"))
-                        await _session.AddByBarcodeAsync(code, absoluteQuantity).ConfigureAwait(false);
+                    var snapshot = await _session.WithScanRollbackAsync(async () =>
+                    {
+                        using (PosScanMeasurement.Measure("product_lookup_update"))
+                            await _session.AddByBarcodeAsync(code, absoluteQuantity).ConfigureAwait(false);
+                        return await BuildSnapshotAsync(PosLocalization.T("pos.status.itemAdded")).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
                     InvalidatePendingSaleAttemptIfCartChanged();
-                    return await BuildSnapshotAsync(PosLocalization.T("pos.status.itemAdded"));
+                    return snapshot;
                 }).ConfigureAwait(false);
             }
             catch (Exception ex)
