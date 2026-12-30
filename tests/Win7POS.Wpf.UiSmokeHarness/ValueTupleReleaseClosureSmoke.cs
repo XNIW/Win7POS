@@ -174,7 +174,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
         private string failureStage;
         private string failureType;
         private Dictionary<string, object> evidence;
-        private const string CodePagesAssemblyVersion = "11.0.0.0";
+        private const string CodePagesAssemblyVersion = "11.0.0.1";
         private static readonly string[] ExpectedForwardedTypes =
         {
             "System.Runtime.CompilerServices.TupleElementNamesAttribute",
