@@ -15,6 +15,7 @@ using Win7POS.Core.Models;
 using Win7POS.Data;
 using Win7POS.Data.Repositories;
 using Win7POS.Wpf.Products;
+using Win7POS.Wpf.Pos;
 using Win7POS.Wpf.Localization;
 
 namespace Win7POS.Wpf.UiSmokeHarness
@@ -24,6 +25,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
         internal static async Task RunAsync(List<string> lines)
         {
             var failures = new List<string>();
+            await CheckAsync(lines, failures, "editor_prices_and_scanned_cart", CheckEditorPricesAsync);
             await CheckAsync(lines, failures, "history_ui_int64", CheckInt64Async);
             foreach (var invalid in new[] { "abc", "-1", "2147483648" })
             {
@@ -246,6 +248,57 @@ namespace Win7POS.Wpf.UiSmokeHarness
             {
                 using (var connection = fixture.Factory.Open()) connection.Execute("DROP TRIGGER IF EXISTS fail_u1_price_history");
                 dialog.Close(); owner.Close();
+            }
+        }
+
+        private static async Task CheckEditorPricesAsync()
+        {
+            var fixture = await CreateAsync("CATALOG-CLP-EDITOR");
+            var product = await fixture.Products.GetDetailsByIdAsync(fixture.Id);
+            var service = new ProductsWorkflowService();
+            foreach (var mode in new[] { ProductEditMode.New, ProductEditMode.Duplicate })
+            {
+                var draft = new ProductEditViewModel(mode, mode == ProductEditMode.New ? null : product, service)
+                {
+                    Barcode = "DRAFT-CLP", ProductName = "Tazza", PriceText = "1.991", PurchasePriceText = ""
+                };
+                Require(draft.IsValid && draft.PurchasePriceMinor == 995 && draft.ProposedCostText.Length > 0, "missing cost estimate");
+                draft.PurchasePriceText = "0";
+                Require(draft.IsValid && draft.PurchasePriceMinor == 0 && draft.ProposedCostText == "", "explicit zero estimated");
+                draft.PurchasePriceText = "abc";
+                Require(!draft.IsValid && draft.ProposedCostText == "", "invalid purchase estimated");
+            }
+
+            var edit = new ProductEditViewModel(ProductEditMode.Edit, product, service);
+            foreach (var invalid in new[] { "", "abc", "-1", "1.99.0", "2147483648" })
+            {
+                edit.PriceText = invalid;
+                Require(!edit.ConfirmCommand.CanExecute(null) && edit.PriceError.Length > 0, "invalid retail allowed");
+                edit.PriceText = "1,990";
+                edit.PurchasePriceText = invalid;
+                Require(!edit.ConfirmCommand.CanExecute(null) && edit.PurchasePriceError.Length > 0, "invalid cost allowed");
+                edit.PurchasePriceText = "100";
+            }
+            var checkout = new PosWorkflowService();
+            using (var pos = new PosViewModel(checkout))
+            {
+                pos.ApplyDiscountSnapshot(await checkout.AddByBarcodeAsync(fixture.Barcode));
+                var closed = new TaskCompletionSource<bool>();
+                var before = OutboxCount(fixture.Factory);
+                edit.RequestClose += saved => closed.TrySetResult(saved);
+                edit.ConfirmCommand.Execute(null);
+                edit.ConfirmCommand.Execute(null);
+                Require(await Task.WhenAny(closed.Task, Task.Delay(10000)) == closed.Task && await closed.Task, "save did not complete");
+                Require((await fixture.Products.GetDetailsByIdAsync(fixture.Id)).UnitPrice == 1990 &&
+                    HistoryCount(fixture.Factory, fixture.Barcode) == 1 && OutboxCount(fixture.Factory) == before + 1,
+                    "editor repeated save or lost price");
+                Require(pos.CartItems.Single(x => x.Barcode == fixture.Barcode).UnitPrice == 200, "editor repriced cart");
+                await fixture.Vm.LoadAsync();
+                fixture.Vm.NewRetailText = "2500";
+                fixture.Vm.ApplyNewPricesCommand.Execute(null);
+                await WaitForIdleAsync(fixture.Vm);
+                Require((await fixture.Products.GetDetailsByIdAsync(fixture.Id)).UnitPrice == 2500 &&
+                    pos.CartItems.Single(x => x.Barcode == fixture.Barcode).UnitPrice == 200, "history repriced cart");
             }
         }
 

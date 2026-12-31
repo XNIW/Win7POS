@@ -248,6 +248,11 @@ namespace Win7POS.Data.Import
             return false;
         }
 
+        // Preserve numeric values independently of the display culture, without
+        // dropping barcode masks, date formats or other vendor formatting.
+        private static bool IsGroupedNumber(string format) =>
+            format != null && format.Contains("#,##0") && !format.Contains("%");
+
         private static string ReadFirstWorksheetRelationshipId(
             ZipArchiveEntry workbookEntry,
             CancellationToken cancellationToken)
@@ -612,7 +617,9 @@ namespace Win7POS.Data.Import
                         var text = string.Empty;
                         try
                         {
-                            text = cell.GetFormattedString();
+                            text = cell.DataType == XLDataType.Number && IsGroupedNumber(cell.Style.NumberFormat.Format)
+                                ? cell.GetDouble().ToString("R", CultureInfo.InvariantCulture)
+                                : cell.GetFormattedString();
                         }
                         catch
                         {
@@ -677,6 +684,8 @@ namespace Win7POS.Data.Import
             if (cell is bool) return (bool)cell ? "TRUE" : "FALSE";
 
             var formatString = reader.GetNumberFormatString(column);
+            if (cell is double amount && IsGroupedNumber(formatString))
+                return amount.ToString("R", CultureInfo.InvariantCulture);
             if (!string.IsNullOrWhiteSpace(formatString))
             {
                 try

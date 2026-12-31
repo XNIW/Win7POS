@@ -629,7 +629,17 @@ namespace Win7POS.Core.Import
         public static bool TryParsePrice(string value, bool isPurchasePrice, out long price)
         {
             price = 0;
-            var clean = NormalizeNumberText(value);
+            var input = value?.Trim() ?? string.Empty;
+            if (input.StartsWith("+", StringComparison.Ordinal)) input = input.Substring(1);
+            if (CatalogPrice.TryWhole(input, isPurchasePrice, out var whole))
+            {
+                price = whole;
+                return true;
+            }
+            if (Regex.IsMatch(input, @"^0[0-9]+[.,][0-9]{3}$")) return false;
+            // Do not turn malformed groups into a different amount by stripping spaces.
+            if (input.Any(char.IsWhiteSpace) || input.StartsWith("-", StringComparison.Ordinal)) return false;
+            var clean = NormalizeNumberText(input);
             var parts = clean.Split(new[] { 'e', 'E' });
             if (parts.Length > 2) return false;
             var exponent = 0;

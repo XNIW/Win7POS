@@ -518,9 +518,14 @@ namespace Win7POS.Wpf.Products
                     name2,
                     stockReason),
                 ProductWriteOrigin.LocalUserSave).ConfigureAwait(false);
-            CatalogEvents.RaiseCatalogChanged(b);
-            if (!string.Equals(before.Barcode, b, StringComparison.Ordinal))
+            // As in the history editor, the scanned line owns its sale price.
+            if (string.Equals(before.Barcode, b, StringComparison.Ordinal))
+                CatalogEvents.AdvanceRevision();
+            else
+            {
+                CatalogEvents.RaiseCatalogChanged(b);
                 CatalogEvents.RaiseCatalogChanged(before.Barcode);
+            }
             SignalArticleMutationSync();
             await _audit.AppendAsync(_options, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), AuditActions.ProductUpdate, AuditDetails.Kv(("productId", productId.ToString()), ("barcode", b))).ConfigureAwait(false);
         }

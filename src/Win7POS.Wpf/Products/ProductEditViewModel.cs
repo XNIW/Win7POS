@@ -1,4 +1,5 @@
 using System;
+using static Win7POS.Wpf.Products.ProductPriceHistoryViewModel;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
@@ -27,8 +28,11 @@ namespace Win7POS.Wpf.Products
     {
         private string _barcode = string.Empty;
         private string _productName = string.Empty;
-        private string _priceText = "0";
-        private string _purchasePriceText = "0";
+        private string _priceText = "";
+        private string _purchasePriceText = "";
+        private bool _saving;
+        private bool _saved;
+        public bool CanChangeProduct => !_saving && !_saved;
         private string _stockText = "0";
         private string _articleCode = string.Empty;
         private string _name2 = string.Empty;
@@ -123,7 +127,7 @@ namespace Win7POS.Wpf.Products
                 _name2 = source.Name2 ?? string.Empty;
             }
             ConfirmCommand = new RelayCommand(_ => Confirm(), _ => IsValid);
-            CancelCommand = new RelayCommand(_ => RequestClose?.Invoke(false), _ => true);
+            CancelCommand = new RelayCommand(_ => RequestClose?.Invoke(false), _ => CanChangeProduct);
             ChooseImageCommand = new RelayCommand(
                 _ => ChooseImage(),
                 _ => CanUseImageCommands);
@@ -150,12 +154,12 @@ namespace Win7POS.Wpf.Products
         private async void ConfirmOnDispatcher()
         {
             if (!IsValid) return;
+            _saving = true;
+            NotifySavingChanged();
             var finalName = string.IsNullOrWhiteSpace(ProductName)
                 ? PosLocalization.T("products.unnamedProduct")
                 : ProductName.Trim();
-            var finalPurchasePrice = PurchasePriceMinor > 0 ? PurchasePriceMinor : (int)(UnitPriceMinor / 2);
-            if (Mode == ProductEditMode.Edit)
-                finalPurchasePrice = PurchasePriceMinor;
+            var finalPurchasePrice = PurchasePriceMinor;
             try
             {
                 BuildCategorySelection(out var catId, out var catName);
@@ -167,6 +171,7 @@ namespace Win7POS.Wpf.Products
                     await _service.DuplicateProductAsync(ProductId.Value, Barcode, finalName, UnitPriceMinor, finalPurchasePrice, supId, supName, catId, catName, StockQtyInt, ArticleCode, Name2);
                 else
                     await _service.UpdateProductFullAsync(ProductId.Value, Barcode, finalName, UnitPriceMinor, finalPurchasePrice, supId, supName, catId, catName, StockQtyInt, ArticleCode, Name2, SelectedStockReason?.Code ?? "count_correction");
+                _saved = true;
                 RequestClose?.Invoke(true);
             }
             catch (Exception ex)
@@ -176,6 +181,18 @@ namespace Win7POS.Wpf.Products
                     PosLocalization.T("products.saveErrorTitle"),
                     ex.Message);
             }
+            finally
+            {
+                _saving = false;
+                NotifySavingChanged();
+            }
+        }
+
+        private void NotifySavingChanged()
+        {
+            OnPropertyChanged(nameof(CanChangeProduct));
+            OnPropertyChanged(nameof(IsValid));
+            (CancelCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
 
         public void SetCategories(System.Collections.Generic.IReadOnlyList<CategoryListItem> items)
@@ -233,13 +250,13 @@ namespace Win7POS.Wpf.Products
         public string PriceText
         {
             get => _priceText;
-            set { _priceText = value ?? string.Empty; OnPropertyChanged(); OnPropertyChanged(nameof(IsValid)); }
+            set { _priceText = value ?? string.Empty; OnPropertyChanged(); NotifyPricesChanged(); }
         }
 
         public string PurchasePriceText
         {
             get => _purchasePriceText;
-            set { _purchasePriceText = value ?? string.Empty; OnPropertyChanged(); }
+            set { _purchasePriceText = value ?? string.Empty; OnPropertyChanged(); NotifyPricesChanged(); }
         }
 
         public string StockText
@@ -315,8 +332,28 @@ namespace Win7POS.Wpf.Products
             }
         }
 
-        public long UnitPriceMinor => MoneyClp.Parse(PriceText);
-        public int PurchasePriceMinor => MoneyClp.Parse(PurchasePriceText);
+        private void NotifyPricesChanged()
+        {
+            OnPropertyChanged(nameof(PriceError));
+            OnPropertyChanged(nameof(PurchasePriceError));
+            OnPropertyChanged(nameof(ProposedCostText));
+            OnPropertyChanged(nameof(IsValid));
+        }
+
+        // A stored Int64 can be left untouched. Manual entry follows the history editor's Int32 contract.
+        private bool KeepRetail => IsEditMode && _imageProduct != null && _imageProduct.UnitPrice > int.MaxValue &&
+            PriceText == _imageProduct.UnitPrice.ToString();
+
+        public long UnitPriceMinor => KeepRetail ? _imageProduct.UnitPrice : ParsePriceInput(PriceText).Value;
+        private bool EstimateCost => !IsEditMode && ParsePriceInput(PurchasePriceText).Kind == PriceInputKind.Blank &&
+            ParsePriceInput(PriceText).Kind == PriceInputKind.Valid;
+        public int PurchasePriceMinor => EstimateCost ? (int)(UnitPriceMinor / 2) : ParsePriceInput(PurchasePriceText).Value;
+        public string ProposedCostText => EstimateCost ? PosLocalization.F("products.estimatedCost", MoneyClp.Format(PurchasePriceMinor)) : "";
+        private static string PriceErrorText => PosLocalization.F("priceHistory.invalidPrice", MoneyClp.Format(int.MaxValue));
+        public string PriceError => KeepRetail || ParsePriceInput(PriceText).Kind == PriceInputKind.Valid ? "" : PriceErrorText;
+        public string PurchasePriceError => ParsePriceInput(PurchasePriceText).Kind == PriceInputKind.Invalid ||
+            (IsEditMode && string.IsNullOrWhiteSpace(PurchasePriceText)) ? PriceErrorText : "";
+
         public decimal StockQtyInt
         {
             get => StockQuantityPolicy.TryParse(StockText, out var n)
@@ -326,7 +363,7 @@ namespace Win7POS.Wpf.Products
         public bool IsValid =>
             StockQuantityPolicy.TryParse(StockText, out _) &&
             Barcode.Length > 0 &&
-            UnitPriceMinor >= 0 &&
+            CanChangeProduct && PriceError.Length == 0 && PurchasePriceError.Length == 0 &&
             SalesReceiptContentPolicy.IsValidBarcode(Barcode) &&
             SalesReceiptContentPolicy.IsValidProductName(ProductName);
 

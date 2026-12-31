@@ -351,6 +351,38 @@ public sealed class SupplierExcelImportReaderParityTests
     }
 
     [TestMethod]
+    [DataRow("it-IT")]
+    [DataRow("es-CL")]
+    [DataRow("en-US")]
+    [DataRow("zh-CN")]
+    public void NativeGroupingDoesNotChangePesos(string locale)
+    {
+        using var culture = new CultureScope(CultureInfo.GetCultureInfo(locale));
+        var path = TempPath(".xlsx");
+        try
+        {
+            using (var workbook = new XLWorkbook())
+            {
+                var sheet = workbook.AddWorksheet("Prices");
+                sheet.Cell("A1").Value = AndroidImportKeys.Barcode;
+                sheet.Cell("B1").Value = AndroidImportKeys.ProductName;
+                sheet.Cell("C1").Value = AndroidImportKeys.RetailPrice;
+                sheet.Cell("A2").Value = "00123";
+                sheet.Cell("B2").Value = "Tazza";
+                sheet.Cell("D1").Value = AndroidImportKeys.PurchasePrice;
+                sheet.Cell("D2").Value = 1200;
+                sheet.Cell("C2").Value = 1990;
+                sheet.Cell("C2").Style.NumberFormat.Format = "#,##0";
+                workbook.SaveAs(path);
+            }
+            var value = SupplierExcelImportReader.ReadFirstWorksheet(path).Rows.Single().Values[2];
+            Assert.IsTrue(SupplierImportAnalyzer.TryParsePrice(value, false, out var price));
+            Assert.AreEqual(1990L, price);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     public void ReadFirstWorksheet_XlsxCanonicalAndHeaderless_KeepDetectionContract()
     {
         using var culture = new CultureScope(CultureInfo.InvariantCulture);

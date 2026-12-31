@@ -17,6 +17,23 @@ namespace Win7POS.Core.Tests.Data;
 public sealed class SupplierExcelImportApplierBatchTests
 {
     [TestMethod]
+    public async Task GroupedPesosSurviveMarkupPreviewAndWrite()
+    {
+        using var db = TestDb.Create();
+        var row = NewRow("CLP-001", 7, "Tazza");
+        row.PurchasePrice = "1.990";
+        row.RetailPrice = "1,990";
+        Assert.AreEqual(2985L, SupplierRetailPriceHelper.CalculateRetailPrice(row.PurchasePrice, 50, 1));
+        var preview = await new SupplierExcelImportApplier(db.Factory).BuildPreviewAsync(new[] { row });
+        Assert.AreEqual("1990", preview.NewProducts.Single().RetailPrice);
+        var result = await ApplyWithOutboxAsync(db.Factory, preview);
+        Assert.AreEqual(0, result.Errors, string.Join(" | ", result.ErrorMessages));
+        Assert.AreEqual(1L, await ScalarLongAsync(db.Factory,
+            "SELECT count(*) FROM products JOIN product_meta USING(barcode) WHERE unitPrice=1990 AND purchase_price=1990"));
+        Assert.AreEqual(1L, await ScalarLongAsync(db.Factory, "SELECT count(*) FROM catalog_import_outbox"));
+    }
+
+    [TestMethod]
     [DataRow("name")]
     [DataRow("purchase")]
     [DataRow("retail")]

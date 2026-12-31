@@ -223,7 +223,7 @@ namespace Win7POS.Wpf.Products
             => input.Kind == PriceInputKind.Invalid
                 ? PosLocalization.F("priceHistory.invalidPrice", MoneyClp.Format(int.MaxValue)) : "";
 
-        private static PriceInput ParsePriceInput(string text)
+        internal static PriceInput ParsePriceInput(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return new PriceInput(PriceInputKind.Blank);
             var raw = text.Trim();
@@ -252,9 +252,9 @@ namespace Win7POS.Wpf.Products
             return value < 0 ? new PriceInput(PriceInputKind.Invalid) : new PriceInput(PriceInputKind.Valid, value);
         }
 
-        private enum PriceInputKind { Blank, Valid, Invalid }
+        internal enum PriceInputKind { Blank, Valid, Invalid }
 
-        private struct PriceInput
+        internal struct PriceInput
         {
             internal PriceInput(PriceInputKind kind, int value = 0) { Kind = kind; Value = value; }
             internal PriceInputKind Kind { get; }
