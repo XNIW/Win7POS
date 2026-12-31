@@ -310,7 +310,7 @@ namespace Win7POS.Wpf.Import
         {
             get
             {
-                return Analysis != null &&
+                return Analysis != null && (_mappingChanged || Analysis.Errors.Count == 0) &&
                     Analysis.Columns.Any(c =>
                         c != null &&
                         c.IsEnabled &&
@@ -404,9 +404,9 @@ namespace Win7POS.Wpf.Import
                 using (locked.stream)
                     result = await _service.AnalyzeAsync(path, overrides, cancellation.Token).ConfigureAwait(true);
                 cancellation.Token.ThrowIfCancellationRequested();
+                _mappingChanged = false;
                 ApplyAnalysis(result);
                 _source = locked.source;
-                _mappingChanged = false;
                 StepIndex = 1;
                 Status = PosLocalization.F(
                     "supplierExcelImport.statusAnalysisComplete",
@@ -1052,6 +1052,10 @@ namespace Win7POS.Wpf.Import
         {
             var source = (sourceMessage ?? string.Empty).Trim();
             var issue = source.Split('|');
+            if (issue.Length == 3 && issue[0] == "supplier_import_ambiguous_role")
+                return PosLocalization.F("supplierExcelImport.issueAmbiguousRole", issue[1], issue[2]);
+            if (issue.Length == 3 && issue[0] == "supplier_import_ambiguous_columns")
+                return PosLocalization.F("supplierExcelImport.issueAmbiguousColumns", issue[1], issue[2]);
             if (issue.Length == 3 && issue[0] == "supplier_import_invalid_price")
                 return PosLocalization.F("supplierExcelImport.issueInvalidPrice", issue[1], issue[2]);
             if (issue.Length == 3 && issue[0] == "supplier_import_invalid_text")

@@ -14,6 +14,14 @@ namespace Win7POS.Wpf.Localization
             catalog["es"]["supplierExcelImport.statusOperationCancelled"] = "Operación de importación cancelada. Se conserva el borrador; puedes revisarlo y volver a intentarlo.";
             catalog["it"]["supplierExcelImport.statusOperationCancelled"] = "Importazione annullata. La bozza è conservata: puoi controllarla e riprovare.";
             catalog["zh-CN"]["supplierExcelImport.statusOperationCancelled"] = "导入操作已取消。草稿已保留，可检查后重试。";
+            catalog["en"]["supplierExcelImport.issueAmbiguousRole"] = "Column {1} could mean {0}. Choose a field or exclude it.";
+            catalog["es"]["supplierExcelImport.issueAmbiguousRole"] = "La columna {1} puede corresponder a {0}. Elige un campo o exclúyela.";
+            catalog["it"]["supplierExcelImport.issueAmbiguousRole"] = "La colonna {1} può indicare {0}. Scegli un campo o escludila.";
+            catalog["zh-CN"]["supplierExcelImport.issueAmbiguousRole"] = "第 {1} 列可能表示 {0}。请选择字段或排除此列。";
+            catalog["en"]["supplierExcelImport.issueAmbiguousColumns"] = "Columns {1} map to {0}. Keep just one or change the mapping.";
+            catalog["es"]["supplierExcelImport.issueAmbiguousColumns"] = "Las columnas {1} corresponden a {0}. Deja solo una o cambia la asignación.";
+            catalog["it"]["supplierExcelImport.issueAmbiguousColumns"] = "Le colonne {1} corrispondono a {0}. Mantienine una sola o cambia la mappatura.";
+            catalog["zh-CN"]["supplierExcelImport.issueAmbiguousColumns"] = "第 {1} 列都对应 {0}。请只保留一列或更改映射。";
             catalog["en"]["supplierExcelImport.issueInvalidPrice"] = "Invalid price in {0}. Enter a finite value from 0 to {1} with supported decimal precision.";
             catalog["es"]["supplierExcelImport.issueInvalidPrice"] = "Precio no válido en {0}. Introduce un valor finito entre 0 y {1} con precisión decimal admitida.";
             catalog["it"]["supplierExcelImport.issueInvalidPrice"] = "Prezzo non valido in {0}. Inserisci un valore finito da 0 a {1} con precisione decimale supportata.";
