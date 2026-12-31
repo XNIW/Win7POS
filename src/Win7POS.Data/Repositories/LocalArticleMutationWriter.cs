@@ -234,6 +234,11 @@ ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
                             connection,
                             transaction,
                             request.ProductId).ConfigureAwait(false);
+                        if (request.Opened != null)
+                        {
+                            request = MergeEdit(request, current);
+                            ValidateUpdate(request);
+                        }
                         if (current == null)
                             throw new InvalidOperationException("Product not found.");
 
@@ -242,13 +247,22 @@ ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
                         var primaryName = NormalizeRequired(request.PrimaryName);
                         var itemNumber = NormalizeOptional(request.ItemNumber);
                         var secondaryName = NormalizeOptional(request.SecondaryName);
+                        // An untouched reference need not be resolved (or created) again.
+                        var keepSupplier = request.Opened != null && request.SupplierId == current.SupplierId &&
+                            NormalizeOptional(request.SupplierName) == NormalizeOptional(current.SupplierName);
+                        var keepCategory = request.Opened != null && request.CategoryId == current.CategoryId &&
+                            NormalizeOptional(request.CategoryName) == NormalizeOptional(current.CategoryName);
                         var references = await ResolveReferencesAsync(
                             connection,
                             transaction,
-                            request.SupplierId,
-                            request.SupplierName,
-                            request.CategoryId,
-                            request.CategoryName).ConfigureAwait(false);
+                            keepSupplier ? null : request.SupplierId,
+                            keepSupplier ? null : request.SupplierName,
+                            keepCategory ? null : request.CategoryId,
+                            keepCategory ? null : request.CategoryName).ConfigureAwait(false);
+                        if (keepSupplier)
+                            references.Supplier = new ResolvedArticleReference { Id = current.SupplierId, Name = current.SupplierName };
+                        if (keepCategory)
+                            references.Category = new ResolvedArticleReference { Id = current.CategoryId, Name = current.CategoryName };
 
                         await connection.ExecuteAsync(@"
 UPDATE products
@@ -944,12 +958,15 @@ SELECT p.id AS Id,
        p.name AS PrimaryName,
        p.unitPrice AS UnitPrice,
        p.is_active AS IsActive,
+       p.remote_deleted_at AS RemoteDeletedAt,
        p.remote_product_id AS RemoteProductId,
        p.client_product_id AS ClientProductId,
        p.remote_base_revision AS RemoteBaseRevision,
        m.article_code AS ItemNumber,
        m.name2 AS SecondaryName,
        COALESCE(m.purchase_price, 0) AS PurchasePrice,
+       m.supplier_name AS SupplierName,
+       m.category_name AS CategoryName,
        m.supplier_id AS SupplierId,
        m.category_id AS CategoryId,
        COALESCE(m.stock_qty, 0) AS StockQuantity
@@ -1027,6 +1044,44 @@ VALUES(
             {
                 throw new ArgumentException("Article price or stock is invalid.");
             }
+        }
+
+        // Called under the catalog gate and the same write transaction as history and outbox.
+        private static LocalArticleUpdateRequest MergeEdit(LocalArticleUpdateRequest edit, ProductStateRow live)
+        {
+            var opened = edit.Opened;
+            if (live == null || !live.IsActive || live.RemoteDeletedAt != null || opened.Id != live.Id ||
+                opened.Barcode != live.Barcode || (!string.IsNullOrEmpty(opened.RemoteProductId) &&
+                opened.RemoteProductId != live.RemoteProductId))
+                throw new ArticleEditConflictException(nameof(opened.Barcode));
+
+            T Merge<T>(T before, T proposed, T current, string field)
+            {
+                var equality = EqualityComparer<T>.Default;
+                if (equality.Equals(before, proposed)) return current;
+                if (equality.Equals(before, current) || equality.Equals(proposed, current)) return proposed;
+                throw new ArticleEditConflictException(field);
+            }
+
+            var result = edit.Copy();
+            result.PrimaryName = Merge(NormalizeRequired(opened.Name), NormalizeRequired(edit.PrimaryName),
+                NormalizeRequired(live.PrimaryName), nameof(opened.Name));
+            result.ItemNumber = Merge(NormalizeOptional(opened.ArticleCode), NormalizeOptional(edit.ItemNumber),
+                NormalizeOptional(live.ItemNumber), nameof(opened.ArticleCode));
+            result.SecondaryName = Merge(NormalizeOptional(opened.Name2), NormalizeOptional(edit.SecondaryName),
+                NormalizeOptional(live.SecondaryName), nameof(opened.Name2));
+            result.RetailPrice = Merge(opened.UnitPrice, edit.RetailPrice, live.UnitPrice, nameof(opened.UnitPrice));
+            result.PurchasePrice = Merge(opened.PurchasePrice, edit.PurchasePrice, live.PurchasePrice, nameof(opened.PurchasePrice));
+            result.StockQuantity = Merge(opened.StockQty, edit.StockQuantity, live.StockQuantity, nameof(opened.StockQty));
+            (result.SupplierId, result.SupplierName) = Merge(
+                (opened.SupplierId, NormalizeOptional(opened.SupplierName)),
+                (edit.SupplierId, NormalizeOptional(edit.SupplierName)),
+                (live.SupplierId, NormalizeOptional(live.SupplierName)), nameof(opened.SupplierId));
+            (result.CategoryId, result.CategoryName) = Merge(
+                (opened.CategoryId, NormalizeOptional(opened.CategoryName)),
+                (edit.CategoryId, NormalizeOptional(edit.CategoryName)),
+                (live.CategoryId, NormalizeOptional(live.CategoryName)), nameof(opened.CategoryId));
+            return result;
         }
 
         private static void ValidateUpdate(LocalArticleUpdateRequest request)
@@ -1132,6 +1187,9 @@ VALUES(
             public string PrimaryName { get; set; }
             public long UnitPrice { get; set; }
             public bool IsActive { get; set; }
+            public string RemoteDeletedAt { get; set; }
+            public string SupplierName { get; set; }
+            public string CategoryName { get; set; }
             public string RemoteProductId { get; set; }
             public string ClientProductId { get; set; }
             public string RemoteBaseRevision { get; set; }

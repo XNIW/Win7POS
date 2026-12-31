@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Win7POS.Core.Models;
+using Win7POS.Data.Repositories;
 using Win7POS.Core.Util;
 using Win7POS.Wpf.Infrastructure;
 using Win7POS.Wpf.Localization;
@@ -19,6 +20,7 @@ namespace Win7POS.Wpf.Products
         private readonly long _productId;
         private readonly ProductsWorkflowService _service;
         private readonly bool _canEditPrices;
+        private ProductDetailsRow _opened;
         private string _currentRetail;
         private string _currentPurchase;
         private string _newRetailText = "";
@@ -145,6 +147,9 @@ namespace Win7POS.Wpf.Products
         {
             var list = await _service.GetPriceHistoryAsync(_productId).ConfigureAwait(true);
             var details = await _service.GetDetailsByIdAsync(_productId).ConfigureAwait(true);
+            if (details == null || details.Barcode != Barcode)
+                throw new InvalidOperationException(PosLocalization.T("products.notFound"));
+            _opened = details;
             RetailHistory.Clear();
             PurchaseHistory.Clear();
             foreach (var row in list ?? Enumerable.Empty<ProductPriceHistoryRow>())
@@ -154,11 +159,8 @@ namespace Win7POS.Wpf.Products
                 else
                     PurchaseHistory.Add(row);
             }
-            if (details != null)
-            {
-                CurrentRetailPrice = MoneyClp.Format(details.UnitPrice);
-                CurrentPurchasePrice = MoneyClp.Format(details.PurchasePrice);
-            }
+            CurrentRetailPrice = MoneyClp.Format(details.UnitPrice);
+            CurrentPurchasePrice = MoneyClp.Format(details.PurchasePrice);
         }
 
         private async Task ApplyNewPricesAsync()
@@ -191,7 +193,7 @@ namespace Win7POS.Wpf.Products
             StatusMessage = PosLocalization.T("priceHistory.savingPrices");
             try
             {
-                var details = await _service.GetDetailsByIdAsync(_productId).ConfigureAwait(true);
+                var details = _opened;
                 if (details == null) { StatusMessage = PosLocalization.T("products.notFound"); return; }
                 long retail = retailInput.Kind == PriceInputKind.Blank ? details.UnitPrice : retailInput.Value;
                 var purchase = purchaseInput.Kind == PriceInputKind.Blank ? details.PurchasePrice : purchaseInput.Value;
@@ -200,13 +202,17 @@ namespace Win7POS.Wpf.Products
                     StatusMessage = PosLocalization.T("priceHistory.noPriceChanges");
                     return;
                 }
-                await _service.UpdateProductPricesAsync(_productId, purchase, retail, "MANUAL_EDIT").ConfigureAwait(true);
+                await _service.UpdateProductPricesAsync(_productId, purchase, retail, "MANUAL_EDIT", details).ConfigureAwait(true);
                 CurrentRetailPrice = MoneyClp.Format(retail);
                 CurrentPurchasePrice = MoneyClp.Format(purchase);
                 NewRetailText = "";
                 NewPurchaseText = "";
                 await RefreshCoreAsync().ConfigureAwait(true);
                 StatusMessage = PosLocalization.T("priceHistory.pricesUpdated");
+            }
+            catch (ArticleEditConflictException conflict)
+            {
+                StatusMessage = ProductsWorkflowService.ConflictMessage(conflict);
             }
             catch (Exception ex)
             {

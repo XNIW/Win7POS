@@ -29,6 +29,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
         internal static async Task RunAsync(List<string> lines)
         {
             var failures = new List<string>();
+            await CheckAsync(lines, failures, "concurrent_product_edits", CheckConcurrentEditsAsync);
             await CheckAsync(lines, failures, "editor_prices_and_scanned_cart", CheckEditorPricesAsync);
             await CheckAsync(lines, failures, "history_ui_int64", CheckInt64Async);
             foreach (var invalid in new[] { "abc", "-1", "2147483648" })
@@ -46,6 +47,78 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await CheckAsync(lines, failures, "field_localization_four_languages", CheckLocalizationAsync);
             await CheckAsync(lines, failures, "catalog_four_dialogs_six_simulated_work_areas", CheckCatalogWindowsAsync);
             Require(failures.Count == 0, string.Join(" | ", failures));
+        }
+
+        internal static async Task CheckConcurrentEditsAsync()
+        {
+            var a = new ProductsWorkflowService();
+            var b = new ProductsWorkflowService();
+            var factory = new SqliteConnectionFactory(PosDbOptions.Default());
+            const string barcode = "00123";
+            using (var db = factory.Open())
+                db.Execute(@"INSERT INTO products(barcode,name,unitPrice) VALUES('00123','Tazza',2000);
+INSERT INTO product_meta(barcode,purchase_price,stock_qty) VALUES('00123',1200,4.5)");
+            var start = await a.GetByBarcodeDetailsAsync(barcode);
+            var id = start.Id;
+            var edit = new ProductEditViewModel(ProductEditMode.Edit, start, a);
+            var history = new ProductPriceHistoryViewModel(id, barcode, start.Name, 2000, 1200, a, true);
+            await history.LoadAsync();
+            var before = OutboxCount(factory);
+            await b.UpdateProductFullAsync(id, barcode, start.Name, 2300, 1200, null, "", null, "", 3.5m);
+            var closed = 0;
+            edit.RequestClose += saved => { if (saved) closed++; };
+            edit.ProductName = "Tazza blu";
+            edit.ConfirmCommand.Execute(null);
+            edit.ConfirmCommand.Execute(null);
+            await CartPerformanceRegressionSmoke.WaitAsync(() => closed > 0 || edit.SaveError.Length > 0, "edit timeout", 15000);
+            var live = await b.GetDetailsByIdAsync(id);
+            Require(closed == 1 && live.Name == edit.ProductName && live.UnitPrice == 2300 && live.StockQty == 3.5m,
+                "stale name edit reverted price or stock " + edit.SaveError);
+            using (var db = factory.Open())
+                Require(db.ExecuteScalar<long>("SELECT count(*) FROM article_manual_stock_adjustments WHERE local_product_id=@id", new { id }) == 1 &&
+                    HistoryCount(factory, barcode) == 1 && OutboxCount(factory) == before + 3, "extra stock, price or outbox intent");
+
+            history.NewRetailText = "2100";
+            history.ApplyNewPricesCommand.Execute(null);
+            await WaitForIdleAsync(history);
+            Require(history.NewRetailText == "2100" && history.StatusMessage.Contains(PosLocalization.T("products.salePriceClp")) &&
+                OutboxCount(factory) == before + 3, "same-field conflict lost price draft");
+            await history.LoadAsync();
+            history.NewRetailText = "";
+            history.NewPurchaseText = "1300";
+            await CatalogMutationGate.Instance.WaitAsync();
+            try
+            {
+                history.ApplyNewPricesCommand.Execute(null);
+                Require(history.IsBusy, "history save did not wait for concurrent writer");
+                using (var db = factory.Open())
+                    db.Execute("UPDATE products SET unitPrice=2400 WHERE id=@id", new { id });
+            }
+            finally { CatalogMutationGate.Instance.Release(); }
+            await WaitForIdleAsync(history);
+            var after = await b.GetDetailsByIdAsync(id);
+            Require(after.UnitPrice == 2400 && after.PurchasePrice == 1300 && after.StockQty == 3.5m &&
+                OutboxCount(factory) == before + 4, "price-only save lost concurrent price or emitted extra operation");
+
+            using (var db = factory.Open())
+                db.Execute("INSERT INTO products(barcode,name,unitPrice) VALUES('GONE','Gone',100)");
+            var removed = await a.GetByBarcodeDetailsAsync("GONE");
+            using (var db = factory.Open()) db.Execute("DELETE FROM products WHERE barcode='GONE'");
+            var missing = new ProductEditViewModel(ProductEditMode.Edit, removed, a) { ProductName = "Draft" };
+            missing.ConfirmCommand.Execute(null);
+            await CartPerformanceRegressionSmoke.WaitAsync(() => missing.SaveError.Length > 0, "missing row was recreated");
+            foreach (var sql in new[] { "UPDATE product_meta SET stock_qty=3 WHERE barcode='00123'",
+                "UPDATE products SET barcode='00123-B' WHERE id=@id", "UPDATE products SET is_active=0 WHERE id=@id" })
+            {
+                var draft = new ProductEditViewModel(ProductEditMode.Edit, after, a) { StockText = "2", ProductName = "Draft" };
+                using (var db = factory.Open()) db.Execute(sql, new { id });
+                draft.ConfirmCommand.Execute(null);
+                await CartPerformanceRegressionSmoke.WaitAsync(() => draft.SaveError.Length > 0, "stale save was not rejected");
+                Require(draft.CanChangeProduct && draft.ProductName == "Draft" && OutboxCount(factory) == before + 4,
+                    "stale save lost draft or emitted an operation");
+                using (var db = factory.Open())
+                    db.Execute("UPDATE products SET barcode='00123',is_active=1 WHERE id=@id", new { id });
+            }
         }
 
         private static async Task CheckInt64Async()

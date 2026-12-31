@@ -91,16 +91,18 @@ namespace Win7POS.Data.Import
                         "remote_category_id",
                         usableCategories.Select(row => row.Id)).ConfigureAwait(false);
 
+                    var details = rows.Where(row => current.ContainsKey(row.Barcode)
+                        ? options.UpdateDetails : options.InsertNew);
                     var supplierOverwrites = await CountSheetNameOverwritesAsync(conn, tx, "suppliers", usableSuppliers.Select(r => new IdNamePair
                     {
                         Id = r.Id,
                         Name = CategorySupplierResolver.Normalize(r.Name)
-                    })).ConfigureAwait(false);
+                    }), details.Select(row => new IdNamePair { Id = row.SupplierId ?? 0, Name = row.SupplierName })).ConfigureAwait(false);
                     var categoryOverwrites = await CountSheetNameOverwritesAsync(conn, tx, "categories", usableCategories.Select(r => new IdNamePair
                     {
                         Id = r.Id,
                         Name = CategorySupplierResolver.Normalize(r.Name)
-                    })).ConfigureAwait(false);
+                    }), details.Select(row => new IdNamePair { Id = row.CategoryId ?? 0, Name = row.CategoryName })).ConfigureAwait(false);
 
                     if (supplierOverwrites + categoryOverwrites != 0)
                         throw new InvalidOperationException("Catalog ID conflicts with an existing name.");
@@ -114,11 +116,7 @@ namespace Win7POS.Data.Import
                             await conn.ExecuteAsync(
                                 @"INSERT INTO suppliers(id, name, is_active)
 VALUES(@Id, @Name, 1)
-ON CONFLICT(id) DO UPDATE SET
-  name = excluded.name,
-  is_active = 1,
-  remote_deleted_at = NULL
-WHERE suppliers.remote_supplier_id IS NULL;",
+ON CONFLICT(id) DO NOTHING;",
                                 new { r.Id, r.Name },
                                 tx).ConfigureAwait(false);
                         }
@@ -132,11 +130,7 @@ WHERE suppliers.remote_supplier_id IS NULL;",
                             await conn.ExecuteAsync(
                                 @"INSERT INTO categories(id, name, is_active)
 VALUES(@Id, @Name, 1)
-ON CONFLICT(id) DO UPDATE SET
-  name = excluded.name,
-  is_active = 1,
-  remote_deleted_at = NULL
-WHERE categories.remote_category_id IS NULL;",
+ON CONFLICT(id) DO NOTHING;",
                                 new { r.Id, r.Name },
                                 tx).ConfigureAwait(false);
                         }
@@ -232,7 +226,7 @@ ON CONFLICT(barcode,timestamp,type,new_price,coalesce(source,'')) DO NOTHING",
             Microsoft.Data.Sqlite.SqliteConnection conn,
             Microsoft.Data.Sqlite.SqliteTransaction tx,
             string tableName,
-            IEnumerable<IdNamePair> rows)
+            IEnumerable<IdNamePair> rows, IEnumerable<IdNamePair> references)
         {
             if (!string.Equals(tableName, "suppliers", StringComparison.Ordinal) &&
                 !string.Equals(tableName, "categories", StringComparison.Ordinal))
@@ -255,9 +249,25 @@ ON CONFLICT(barcode,timestamp,type,new_price,coalesce(source,'')) DO NOTHING",
             if (finalById.Count == 0) return 0;
 
             var existingRows = await conn.QueryAsync<IdNamePair>(
-                "SELECT id AS Id, name AS Name FROM " + tableName + " WHERE id IN @ids",
+                "SELECT id AS Id, name AS Name, is_active = 0 OR remote_deleted_at IS NOT NULL AS Inactive FROM " + tableName + " WHERE id IN @ids",
                 new { ids = finalById.Keys.ToArray() },
                 tx).ConfigureAwait(false);
+
+            // The name resolver can use sheet IDs directly. Reject both ID and
+            // name-only references, while leaving unused disabled rows untouched.
+            var inactive = existingRows.Where(row => row.Inactive).ToList();
+            if (inactive.Count > 0)
+            {
+                var ids = new HashSet<int>(inactive.Select(row => row.Id));
+                var names = new HashSet<string>(inactive.Select(row => CategorySupplierResolver.Normalize(row.Name)),
+                    StringComparer.OrdinalIgnoreCase);
+                foreach (var reference in references)
+                {
+                    if (ids.Contains(reference.Id) ||
+                        (reference.Id == 0 && names.Contains(CategorySupplierResolver.Normalize(reference.Name))))
+                        throw new InvalidOperationException("Inactive " + tableName + " / " + reference.Name);
+                }
+            }
 
             var existingById = new Dictionary<int, string>();
             foreach (var existing in existingRows ?? Enumerable.Empty<IdNamePair>())
@@ -314,6 +324,7 @@ ON CONFLICT(barcode,timestamp,type,new_price,coalesce(source,'')) DO NOTHING",
         private sealed class IdNamePair
         {
             public int Id { get; set; }
+            public bool Inactive { get; set; }
             public string Name { get; set; } = string.Empty;
         }
 

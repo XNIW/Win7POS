@@ -560,7 +560,7 @@ WHERE remote_product_id = @productId
             };
         }
 
-        private static PosPolicyResponse ValidPolicy()
+        internal static PosPolicyResponse ValidPolicy()
         {
             return new PosPolicyResponse
             {

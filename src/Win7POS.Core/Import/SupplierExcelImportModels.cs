@@ -416,6 +416,9 @@ namespace Win7POS.Core.Import
         public bool HasPurchasePriceSource { get; set; }
         public bool HasRetailPriceSource { get; set; }
         public bool HasQuantitySource { get; set; }
+        // Only a supplier delivery is additive. Counts and persisted recovery snapshots are absolute.
+        [System.Runtime.Serialization.IgnoreDataMember]
+        public bool IsDeliveryQuantity { get; set; }
         public bool HasSupplierSource { get; set; }
         public bool HasCategorySource { get; set; }
         public bool RetailPriceMissingButPurchasePresent { get; set; }

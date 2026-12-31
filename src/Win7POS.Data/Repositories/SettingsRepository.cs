@@ -231,7 +231,11 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
 
         public async Task<bool?> GetBoolAsync(string key)
         {
-            var raw = await GetStringAsync(key).ConfigureAwait(false);
+            return ParseBool(await GetStringAsync(key).ConfigureAwait(false));
+        }
+
+        public static bool? ParseBool(string raw)
+        {
             if (string.IsNullOrWhiteSpace(raw)) return null;
 
             if (string.Equals(raw, "1", StringComparison.OrdinalIgnoreCase) ||

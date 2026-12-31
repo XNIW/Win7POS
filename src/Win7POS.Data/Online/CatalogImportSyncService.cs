@@ -17,6 +17,8 @@ namespace Win7POS.Data.Online
         private const int MaxOutboxItemsPerRun = 10;
         private const int MaxAttemptsBeforeBlocked = 12;
 
+        private readonly Func<PosAdminWebOptions, PosAdminWebClient> _clientFactory;
+        private readonly Func<long> _nowMs;
         private readonly CatalogImportOutboxRepository _outbox;
 
         public CatalogImportSyncService(SqliteConnectionFactory factory)
@@ -24,8 +26,11 @@ namespace Win7POS.Data.Online
         {
         }
 
-        internal CatalogImportSyncService(CatalogImportOutboxRepository outbox)
+        internal CatalogImportSyncService(CatalogImportOutboxRepository outbox,
+            Func<PosAdminWebOptions, PosAdminWebClient> clientFactory = null, Func<long> nowMs = null)
         {
+            _clientFactory = clientFactory;
+            _nowMs = nowMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             _outbox = outbox ?? throw new ArgumentNullException(nameof(outbox));
         }
 
@@ -100,7 +105,7 @@ namespace Win7POS.Data.Online
             if (trustedSession == null) throw new ArgumentNullException(nameof(trustedSession));
 
             var run = new DrainAccumulator();
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var nowMs = _nowMs();
             if (!HasRequiredTrust(trustedSession))
             {
                 run.SetFailure(SyncFailureKind.Configuration, "missing_trusted_session");
@@ -120,7 +125,7 @@ namespace Win7POS.Data.Online
                 return await CompleteAsync(run, nowMs).ConfigureAwait(false);
             }
 
-            using (var client = new PosAdminWebClient(options))
+            using (var client = _clientFactory == null ? new PosAdminWebClient(options) : _clientFactory(options))
             {
                 foreach (var item in pending)
                 {
@@ -146,7 +151,7 @@ namespace Win7POS.Data.Online
 
             return await CompleteAsync(
                 run,
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).ConfigureAwait(false);
+                _nowMs()).ConfigureAwait(false);
         }
 
         private async Task<bool> SyncOneAsync(
@@ -158,7 +163,7 @@ namespace Win7POS.Data.Online
             OnlineSyncLaneExecutionContext executionContext,
             CancellationToken cancellationToken)
         {
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var nowMs = _nowMs();
             var claimToken = generation == null
                 ? null
                 : OnlineSyncAttemptFence.CreateClaimToken();
@@ -284,7 +289,7 @@ namespace Win7POS.Data.Online
                     if (await _outbox.MarkBlockedAsync(
                         item.Id,
                         "response_shop_metadata_invalid",
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        _nowMs(),
                         preparedAttempt,
                         fence).ConfigureAwait(false))
                     {
@@ -302,7 +307,7 @@ namespace Win7POS.Data.Online
                     if (await _outbox.MarkBlockedAsync(
                         item.Id,
                         "response_shop_mismatch",
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        _nowMs(),
                         preparedAttempt,
                         fence).ConfigureAwait(false))
                     {
@@ -319,7 +324,7 @@ namespace Win7POS.Data.Online
                     if (await _outbox.MarkBlockedAsync(
                         item.Id,
                         SafeDiagnosticCode(FirstNonEmpty(batchStatus, "remote_blocked")),
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        _nowMs(),
                         preparedAttempt,
                         fence).ConfigureAwait(false))
                     {
@@ -340,7 +345,7 @@ namespace Win7POS.Data.Online
                         if (await _outbox.MarkBlockedAsync(
                             item.Id,
                             remoteBatchMismatch,
-                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                            _nowMs(),
                             preparedAttempt,
                             fence).ConfigureAwait(false))
                         {
@@ -355,7 +360,7 @@ namespace Win7POS.Data.Online
                     if (await _outbox.MarkAckedAsync(
                         item.Id,
                         ack,
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        _nowMs(),
                         preparedAttempt,
                         fence).ConfigureAwait(false))
                     {
@@ -398,7 +403,7 @@ namespace Win7POS.Data.Online
             {
                 try
                 {
-                    var releaseAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var releaseAt = _nowMs();
                     await _outbox.ReleaseAttemptAsync(
                         item.Id,
                         "cancelled",
@@ -416,7 +421,7 @@ namespace Win7POS.Data.Online
             }
             catch(CatalogImportRecoveryException ex)
             {
-                if(await _outbox.MarkBlockedAsync(item.Id,SafeDiagnosticCode(ex.Code),DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                if(await _outbox.MarkBlockedAsync(item.Id,SafeDiagnosticCode(ex.Code),_nowMs(),
                     preparedAttempt,fence).ConfigureAwait(false))
                 { run.Blocked++;run.SetFailure(SyncFailureKind.LocalValidation,SafeDiagnosticCode(ex.Code)); }
                 return false;
@@ -465,7 +470,7 @@ namespace Win7POS.Data.Online
                 if (await _outbox.MarkBlockedAsync(
                     item.Id,
                     normalizedCode,
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    _nowMs(),
                     preparedAttempt,
                     fence).ConfigureAwait(false))
                 {
@@ -478,7 +483,7 @@ namespace Win7POS.Data.Online
 
             var failureKind = IsAuthDenied(normalizedCode)
                 ? SyncFailureKind.AuthenticationDenied
-                : GetRetryableFailureKind(normalizedCode);
+                : GetRetryableFailureKind(code);
             if (failureKind == SyncFailureKind.AuthenticationDenied)
             {
                 run.SetFailure(SyncFailureKind.AuthenticationDenied, "auth_denied");
@@ -504,9 +509,12 @@ namespace Win7POS.Data.Online
             bool allowPermanentBlock = true,
             OnlineSyncAttemptFence fence = null)
         {
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var nowMs = _nowMs();
             var normalizedCode = SafeDiagnosticCode(FirstNonEmpty(code, "retry"));
-            if (allowPermanentBlock && preparedAttempt >= MaxAttemptsBeforeBlocked)
+            // A transport failure may follow a remote commit. Retry the immutable
+            // operation with its original idempotency key, even after a long outage.
+            var transport = failureKind == SyncFailureKind.Timeout || failureKind == SyncFailureKind.Network;
+            if (allowPermanentBlock && !transport && preparedAttempt >= MaxAttemptsBeforeBlocked)
             {
                 if (await _outbox.MarkBlockedAsync(
                     item.Id,

@@ -58,16 +58,27 @@ namespace Win7POS.Data.ImportDb
             using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var reader = ExcelReaderFactory.CreateReader(stream))
             {
+                // DataTable makes duplicate headers unique. Capture the original cells
+                // before that step, then validate only the sheet selected as Products.
+                var headers = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
                 var conf = new ExcelDataSetConfiguration
                 {
-                    ConfigureDataTable = _ => new ExcelDataTableConfiguration { UseHeaderRow = true }
+                    ConfigureDataTable = _ => new ExcelDataTableConfiguration
+                    {
+                        UseHeaderRow = true,
+                        ReadHeaderRow = row => headers[row.Name] = Enumerable.Range(0, row.FieldCount)
+                            .Select(col => ToString(row.GetValue(col))).ToArray()
+                    }
                 };
                 var dataSet = reader.AsDataSet(conf);
                 var suppliersSheet = GetSheet(dataSet, SheetSuppliers, SheetProveedores, null);
                 var categoriesSheet = GetSheet(dataSet, SheetCategories, SheetCategorias, null);
                 var historySheet = GetSheet(dataSet, SheetPriceHistory, null, null);
 
-                var products = ReadProductsFromDataTable(GetSheet(dataSet, SheetProducts, SheetProductos, 0));
+                var productSheet = GetSheet(dataSet, SheetProducts, SheetProductos, 0);
+                if (productSheet != null && headers.TryGetValue(productSheet.TableName, out var raw))
+                    ValidateProductHeaders(productSheet.TableName, raw);
+                var products = ReadProductsFromDataTable(productSheet);
                 var suppliers = ReadSuppliersFromDataTable(suppliersSheet);
                 var categories = ReadCategoriesFromDataTable(categoriesSheet);
                 var history = ReadPriceHistoryFromDataTable(historySheet);
@@ -228,6 +239,29 @@ namespace Win7POS.Data.ImportDb
             return rows;
         }
 
+        private static void ValidateProductHeaders(string sheet, IReadOnlyList<string> headers)
+        {
+            var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Barcode"] = "Barcode", ["Código de barras"] = "Barcode"
+            };
+            ProductColumns((names, fallback) =>
+            {
+                foreach (var name in names) aliases[name] = names[0];
+                return fallback;
+            });
+
+            var seen = new Dictionary<string, int>();
+            for (var index = 0; index < headers.Count; index++)
+            {
+                if (!aliases.TryGetValue((headers[index] ?? "").Trim(), out var field)) continue;
+                if (seen.TryGetValue(field, out var first))
+                    throw new FormatException($"{sheet} · {XLHelper.GetColumnLetterFromNumber(first + 1)} ({headers[first]}) / " +
+                        $"{XLHelper.GetColumnLetterFromNumber(index + 1)} ({headers[index]}) → {field}");
+                seen.Add(field, index);
+            }
+        }
+
         private static int[] ProductColumns(Func<string[], int, int> locate) => new[]
         {
             locate(new[] { "ArticleCode", "Código del artículo", "Codice articolo", "货号" }, 1),
@@ -299,6 +333,8 @@ namespace Win7POS.Data.ImportDb
             var ws = FindWorksheet(workbook, 1, SheetProducts, SheetProductos);
             if (ws == null) return Array.Empty<ProductRow>();
             var rows = new List<ProductRow>();
+            ValidateProductHeaders(ws.Name, Enumerable.Range(1, ws.Row(1).LastCellUsed()?.Address.ColumnNumber ?? 0)
+                .Select(col => CellText(ws.Cell(1, col))).ToArray());
             var headerMap = GetHeaderMap(ws, 1);
             var canonical = headerMap.ContainsKey("Barcode") || headerMap.ContainsKey("Código de barras");
             var map = ProductColumns((names, fallback) =>
