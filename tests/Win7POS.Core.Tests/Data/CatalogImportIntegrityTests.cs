@@ -247,6 +247,8 @@ public sealed class CatalogImportIntegrityTests
     [DataRow("quantity", "4.5", "9")]
     [DataRow("quantity", "0", "4.5")]
     [DataRow("quantity", "999999999", null)]
+    [DataRow("Stock", "2", "2")]
+    [DataRow("Existencias", "2", "2")]
     [DataRow("realQuantity", "2", "2")]
     public async Task SupplierWorkbookSeparatesDeliveryFromCount(string field, string input, string? expected)
     {

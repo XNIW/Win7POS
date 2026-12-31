@@ -17,7 +17,7 @@ namespace Win7POS.Data.Online
         private const int MaxOutboxItemsPerRun = 10;
         private const int MaxAttemptsBeforeBlocked = 12;
 
-        private readonly Func<PosAdminWebOptions, PosAdminWebClient> _createClient;
+        private readonly Func<PosAdminWebOptions, PosAdminWebClient> _clientFactory;
         private readonly Func<long> _nowMs;
         private readonly CatalogImportOutboxRepository _outbox;
 
@@ -27,9 +27,9 @@ namespace Win7POS.Data.Online
         }
 
         internal CatalogImportSyncService(CatalogImportOutboxRepository outbox,
-            Func<PosAdminWebOptions, PosAdminWebClient> createClient = null, Func<long> nowMs = null)
+            Func<PosAdminWebOptions, PosAdminWebClient> clientFactory = null, Func<long> nowMs = null)
         {
-            _createClient = createClient ?? (options => new PosAdminWebClient(options));
+            _clientFactory = clientFactory;
             _nowMs = nowMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             _outbox = outbox ?? throw new ArgumentNullException(nameof(outbox));
         }
@@ -125,7 +125,7 @@ namespace Win7POS.Data.Online
                 return await CompleteAsync(run, nowMs).ConfigureAwait(false);
             }
 
-            using (var client = _createClient(options))
+            using (var client = _clientFactory == null ? new PosAdminWebClient(options) : _clientFactory(options))
             {
                 foreach (var item in pending)
                 {

@@ -21,7 +21,7 @@ namespace Win7POS.Wpf.Pos.Online
         private const string LastSalesSyncSettingKey = "pos.sales_sync.last_success_at";
         private int _syncInFlight;
 
-        private readonly Func<PosAdminWebOptions, PosAdminWebClient> _createClient;
+        private readonly Func<PosAdminWebOptions, PosAdminWebClient> _clientFactory;
         private readonly Func<long> _nowMs;
         private readonly SqliteConnectionFactory _factory;
         private readonly FileLogger _logger;
@@ -42,9 +42,9 @@ namespace Win7POS.Wpf.Pos.Online
             SaleRepository sales,
             PosTrustedDeviceStore store,
             FileLogger logger,
-            Func<PosAdminWebOptions, PosAdminWebClient> createClient = null, Func<long> nowMs = null)
+            Func<PosAdminWebOptions, PosAdminWebClient> clientFactory = null, Func<long> nowMs = null)
         {
-            _createClient = createClient ?? (options => new PosAdminWebClient(options));
+            _clientFactory = clientFactory;
             _nowMs = nowMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
             _sales = sales ?? throw new ArgumentNullException(nameof(sales));
@@ -121,7 +121,7 @@ namespace Win7POS.Wpf.Pos.Online
                     return await CompleteAsync(run).ConfigureAwait(false);
                 }
 
-                using (var client = _createClient(options))
+                using (var client = _clientFactory == null ? new PosAdminWebClient(options) : _clientFactory(options))
                 {
                     foreach (var item in pending)
                     {

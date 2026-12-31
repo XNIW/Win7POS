@@ -69,7 +69,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     await new CatalogShopStateRepository(factory).EnsureAndLoadCursorAsync(_session.ShopId, _session.ShopCode);
                 }
                 var initial = await new PosCatalogPullService(new SqliteConnectionFactory(_a), _store, _log,
-                    createClient: options => new PosAdminWebClient(options, new Transport(this, _ => Reply(Page(0)))))
+                    clientFactory: options => new PosAdminWebClient(options, new Transport(this, _ => Reply(Page(0)))))
                     .TryPullIncrementalCatalogAsync(_options, _session, CancellationToken.None);
                 Require(initial.Completed && initial.CatalogSaleSafe, "station A initial " + initial.StatusCode);
                 await CheckInactiveWorkbookAsync();
@@ -416,7 +416,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 return message;
             }
             Task<PosCatalogPullOutcome> RestartAsync() => new PosCatalogPullService(new SqliteConnectionFactory(_b),
-                _store, _log, createClient: options => new PosAdminWebClient(options, new Transport(this, Pull)))
+                _store, _log, clientFactory: options => new PosAdminWebClient(options, new Transport(this, Pull)))
                 .TryPullIncrementalCatalogAsync(_options, _session, CancellationToken.None);
             var initial = await RestartAsync();
             Require(initial.Completed && initial.CatalogSaleSafe, "bootstrap " + initial.StatusCode);

@@ -244,6 +244,12 @@ namespace Win7POS.Core.Import
                 result.Errors.Add(new SupplierImportError("Colonna obbligatoria mancante: barcode", 0, string.Empty));
             }
 
+            // The import template distinguishes delivery quantity from an inventory snapshot.
+            // Classify once, using the same final column that BuildRowMap selects.
+            var quantityColumn = columns.LastOrDefault(column => column.CanonicalKey == AndroidImportKeys.Quantity);
+            var delivery = quantityColumn != null && !NormalizedHeaderFragments(quantityColumn.OriginalHeader)
+                .Any(header => header == "stock" || header == "stockquantity" || header == "giacenza" ||
+                    header == "scorte" || header == "existencias" || header == "库存" || header == "库存数量");
             var pendingByBarcode = new Dictionary<string, PendingRow>(StringComparer.OrdinalIgnoreCase);
             var rawIndex = 0;
             foreach (var raw in table.Rows)
@@ -256,7 +262,7 @@ namespace Win7POS.Core.Import
                 {
                     if (IsSkippableMissingBarcodeRow(rowMap))
                         continue;
-                    var editableMissingBarcode = BuildEditableRow(raw.RowNumber, rowMap, false);
+                    var editableMissingBarcode = BuildEditableRow(raw.RowNumber, rowMap, false, delivery);
                     result.Warnings.Add(new SupplierImportWarning(
                         "Barcode mancante: correggi barcode in Step 3 oppure seleziona Skip per ignorare la riga.",
                         new[] { raw.RowNumber }));
@@ -294,7 +300,7 @@ namespace Win7POS.Core.Import
 
                 ProductDetailsRow existing;
                 existingByBarcode.TryGetValue(barcode, out existing);
-                var editable = BuildEditableRow(pending.RowNumber, pending.Values, existing != null);
+                var editable = BuildEditableRow(pending.RowNumber, pending.Values, existing != null, delivery);
                 if (editable.RetailPriceMissingButPurchasePresent)
                 {
                     result.Warnings.Add(new SupplierImportWarning(
@@ -2027,7 +2033,7 @@ namespace Win7POS.Core.Import
                 !string.Equals(value.Source, "generated", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static SupplierImportEditableRow BuildEditableRow(int rowNumber, Dictionary<string, RowValue> values, bool exists)
+        private static SupplierImportEditableRow BuildEditableRow(int rowNumber, Dictionary<string, RowValue> values, bool exists, bool delivery)
         {
             var row = new SupplierImportEditableRow
             {
@@ -2044,8 +2050,7 @@ namespace Win7POS.Core.Import
             if (string.IsNullOrWhiteSpace(row.Quantity))
             {
                 row.Quantity = Value(values, AndroidImportKeys.Quantity);
-                row.IsDeliveryQuantity = !HasSource(values, AndroidImportKeys.RealQuantity) ||
-                    !string.IsNullOrWhiteSpace(row.Quantity);
+                row.IsDeliveryQuantity = delivery;
             }
             row.Supplier = Value(values, AndroidImportKeys.Supplier);
             row.Category = Value(values, AndroidImportKeys.Category);
