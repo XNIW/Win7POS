@@ -7,6 +7,7 @@ using Dapper;
 using Win7POS.Core.Import;
 using Win7POS.Core.ImportDb;
 using Win7POS.Data.Adapters;
+using Win7POS.Data.Repositories;
 
 namespace Win7POS.Data.Import
 {
@@ -30,7 +31,33 @@ namespace Win7POS.Data.Import
             ImportDiffResult expected = null,
             CancellationToken cancellationToken = default)
         {
-            options = options?.Copy() ?? new ImportApplyOptions();
+            var fields = options?.Copy() ?? new ImportApplyOptions();
+            await CatalogMutationGate.Instance.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await ApplyBatchAsync(rows, fields, dedicatedSuppliers, dedicatedCategories,
+                    priceHistoryRows, expected, cancellationToken).ConfigureAwait(false);
+            }
+            finally { CatalogMutationGate.Instance.Release(); }
+        }
+
+        public static bool TryDescribeWriteFailure(Exception failure, out string context, out int code)
+        {
+            code = 0;
+            context = (failure?.Message ?? "").Split(':')[0];
+            if (!(failure?.InnerException is Microsoft.Data.Sqlite.SqliteException sql) ||
+                !(context.StartsWith("PriceHistory ", StringComparison.Ordinal) ||
+                  context.StartsWith("Product row ", StringComparison.Ordinal))) return false;
+            code = sql.SqliteExtendedErrorCode;
+            return true;
+        }
+
+        private async Task<ImportApplyResult> ApplyBatchAsync(
+            IReadOnlyList<ImportRow> rows, ImportApplyOptions options,
+            IReadOnlyList<SupplierRow> dedicatedSuppliers, IReadOnlyList<CategoryRow> dedicatedCategories,
+            IReadOnlyList<PriceHistoryRow> priceHistoryRows, ImportDiffResult expected,
+            CancellationToken cancellationToken)
+        {
             rows = rows ?? Array.Empty<ImportRow>();
             cancellationToken.ThrowIfCancellationRequested();
             using (var conn = _factory.Open())

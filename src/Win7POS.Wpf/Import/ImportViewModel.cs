@@ -357,13 +357,8 @@ namespace Win7POS.Wpf.Import
 
         private static string GetSafeApplyFailure(Exception ex)
         {
-            if (ex.InnerException is Microsoft.Data.Sqlite.SqliteException sql)
-            {
-                var context = (ex.Message ?? "").Split(':')[0];
-                if (context.StartsWith("PriceHistory ", StringComparison.Ordinal) ||
-                    context.StartsWith("Product row ", StringComparison.Ordinal))
-                    return PosLocalization.F("import.rollback", context, sql.SqliteExtendedErrorCode);
-            }
+            if (Data.Import.ProductImportApplyService.TryDescribeWriteFailure(ex, out var context, out var code))
+                return PosLocalization.F("import.rollback", context, code);
             if (ex.InnerException is InvalidOperationException reference &&
                 (reference.Message.StartsWith("SupplierId /") || reference.Message.StartsWith("CategoryId /")))
                 return PosLocalization.T("import.idConflict") + " " + reference.Message;

@@ -74,15 +74,20 @@ SELECT last_insert_rowid();", product, _tx).ConfigureAwait(false);
             if (row == null) throw new ArgumentNullException(nameof(row));
             if (_conn == null)
             {
-                using (var connection = _products.Factory.Open())
-                using (var transaction = connection.BeginTransaction())
+                await CatalogMutationGate.Instance.WaitAsync().ConfigureAwait(false);
+                try
                 {
-                    var resolver = new CategorySupplierResolver(connection, transaction, null, null);
-                    var outcome = await new ProductUpserterAdapter(connection, transaction, resolver)
-                        .UpsertAsync(row).ConfigureAwait(false);
-                    transaction.Commit();
-                    return outcome;
+                    using (var connection = _products.Factory.Open())
+                    using (var transaction = connection.BeginTransaction())
+                    {
+                        var resolver = new CategorySupplierResolver(connection, transaction, null, null);
+                        var outcome = await new ProductUpserterAdapter(connection, transaction, resolver)
+                            .UpsertAsync(row).ConfigureAwait(false);
+                        transaction.Commit();
+                        return outcome;
+                    }
                 }
+                finally { CatalogMutationGate.Instance.Release(); }
             }
 
             var barcode = row.Barcode.Trim();
