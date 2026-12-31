@@ -138,6 +138,40 @@ public sealed class SupplierImportAnalyzerTests
         Assert.AreEqual("1200", result.EditableRows.Single().PurchasePrice);
     }
 
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(" ")]
+    [DataRow("unrecognized")]
+    public void AmbiguousPrice_EmptyOrInvalidOverrideDoesNotConsentToSkipping(string choice)
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "售价", "Cantidad" },
+            new[] { "000123", "Tazza", "2300", "2" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup(),
+            new Dictionary<int, string> { [1] = "", [2] = choice });
+        Assert.AreEqual("ambiguous", result.Columns[2].HeaderSource);
+        Assert.AreEqual(0, result.EditableRows.Count);
+        Assert.AreEqual(0, result.UpdatedProducts.Count);
+        StringAssert.EndsWith(result.Errors.Single().Message, "|3");
+    }
+
+    [TestMethod]
+    public void AmbiguousPrice_ExplicitIgnoreKeepsPriceAndDoesNotMutateTheProposal()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "售价", "Cantidad" },
+            new[] { "000123", "Tazza", "2300", "2" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup(),
+            new Dictionary<int, string> { [2] = SupplierImportAnalyzer.IgnoreColumnOverride });
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.IsTrue(result.Columns[2].IsExplicitlyIgnored);
+        Assert.IsFalse(result.EditableRows.Single().HasRetailPriceSource);
+        Assert.AreEqual("6.5", result.UpdatedProducts.Single().Updated.Quantity);
+        Assert.AreEqual("2000", result.UpdatedProducts.Single().Updated.RetailPrice);
+        var fresh = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.IsFalse(fresh.Columns[2].IsExplicitlyIgnored);
+        Assert.AreEqual(0, fresh.EditableRows.Count);
+        Assert.AreEqual("ambiguous", fresh.Columns[2].HeaderSource);
+    }
+
     private static ProductDetailsRow[] ExistingCup() =>
         new[] { new ProductDetailsRow { Id = 1, Barcode = "000123", Name = "Tazza", StockQty = 4.5m, UnitPrice = 2000 } };
 

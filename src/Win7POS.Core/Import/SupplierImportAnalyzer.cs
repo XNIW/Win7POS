@@ -11,6 +11,9 @@ namespace Win7POS.Core.Import
 {
     public static class SupplierImportAnalyzer
     {
+        // An empty selection or a disabled checkbox is not permission to discard an ambiguous price.
+        public const string IgnoreColumnOverride = "__ignore_column__";
+
         private const int MaxPatternSampleRows = 40;
         private const int CancellationCheckRowInterval = 64;
         private const int LegacyHeaderAliasFastPath = 3;
@@ -1044,6 +1047,7 @@ namespace Win7POS.Core.Import
                     // A shared price alias must be mapped or explicitly ignored, never guessed by value.
                     keys[index] = string.Empty;
                     columns[index].HeaderSource = "ambiguous";
+                    columns[index].RequiresExplicitMapping = true;
                     used.Add(index);
                 }
                 // Keep the legacy mapping for Stock alone. With another quantity, treat it
@@ -2006,7 +2010,8 @@ namespace Win7POS.Core.Import
                     Confidence = c.Confidence ?? ConfidenceForSource(c.HeaderSource),
                     SampleValues = c.SampleValues ?? string.Empty,
                     IsEnabled = c.IsEnabled,
-                    IsGenerated = c.IsGenerated
+                    IsGenerated = c.IsGenerated,
+                    RequiresExplicitMapping = c.RequiresExplicitMapping
                 })
                 .ToList();
         }
@@ -2019,7 +2024,16 @@ namespace Win7POS.Core.Import
                 var column = columns.FirstOrDefault(c => c.ColumnIndex == pair.Key);
                 if (column == null) continue;
                 var key = (pair.Value ?? string.Empty).Trim();
-                // The wizard sends all columns, including unchanged generated placeholders.
+                if (column.RequiresExplicitMapping && !CanonicalKeys.Contains(key))
+                {
+                    if (key == IgnoreColumnOverride)
+                    {
+                        column.IsExplicitlyIgnored = true;
+                        column.HeaderSource = "ignored";
+                    }
+                    continue;
+                }
+                // A complete override map may include unchanged generated placeholders.
                 if (column.HeaderSource == "generated" && key == column.CanonicalKey) continue;
                 column.CanonicalKey = CanonicalKeys.Contains(key) ? key : string.Empty;
                 column.HeaderSource = string.IsNullOrEmpty(column.CanonicalKey) ? "unknown" : "manual";
