@@ -45,13 +45,32 @@ namespace Win7POS.Wpf.UiSmokeHarness
             }
         }
 
+        internal sealed class LocatedFailure : InvalidOperationException
+        {
+            internal readonly string SourceFile;
+            internal readonly int SourceLine;
+            private readonly string _privateDetail;
+
+            internal LocatedFailure(string message, string file, int line, string privateDetail) : base(message)
+            {
+                SourceFile = file;
+                SourceLine = line;
+                _privateDetail = privateDetail;
+            }
+
+            public override string ToString() => base.ToString() + Environment.NewLine + _privateDetail;
+        }
+
         internal static void RecordException(Exception error)
         {
             var frames = new StackTrace(error, true).GetFrames() ?? Array.Empty<StackFrame>();
             var frame = frames.FirstOrDefault(item => item.GetMethod()?.DeclaringType?.Namespace == typeof(TypedQaDiagnosticWriter).Namespace && item.GetMethod()?.Name != "Require" && item.GetMethod()?.Name != "RequireDenied");
             var type = frame?.GetMethod()?.DeclaringType;
             while (type?.DeclaringType != null) type = type.DeclaringType;
-            RecordAssertion(false, true, false, frame?.GetFileName() ?? (type != null ? type.Name + ".cs" : "unknown.cs"), frame?.GetFileLineNumber() ?? 0);
+            if (error is LocatedFailure failure)
+                RecordAssertion(false, true, false, failure.SourceFile, failure.SourceLine);
+            else
+                RecordAssertion(false, true, false, frame?.GetFileName() ?? (type != null ? type.Name + ".cs" : "unknown.cs"), frame?.GetFileLineNumber() ?? 0);
             try { File.AppendAllText(Path.Combine(AppPaths.DataDirectory, "qa-diagnostics.private-failures.txt"), DateTimeOffset.UtcNow.ToString("O") + " scenario=" + _scenario + Environment.NewLine + error + Environment.NewLine); } catch { }
         }
 

@@ -264,6 +264,7 @@
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <ComboBox ItemsSource="{Binding DataContext.ColumnKeyOptions, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                              IsSynchronizedWithCurrentItem="False"
                                               SelectedItem="{Binding CanonicalKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                               IsEditable="False"/>
                                 </DataTemplate>
@@ -271,12 +272,32 @@
                             <DataGridTemplateColumn.CellEditingTemplate>
                                 <DataTemplate>
                                     <ComboBox ItemsSource="{Binding DataContext.ColumnKeyOptions, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                              IsSynchronizedWithCurrentItem="False"
                                               SelectedItem="{Binding CanonicalKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                               IsEditable="False"/>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellEditingTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="{loc:Loc supplierExcelImport.columnHeaderSource}" Binding="{Binding HeaderSource}" IsReadOnly="True" Width="*"/>
+                        <DataGridTemplateColumn Header="{loc:Loc supplierExcelImport.columnHeaderSource}" IsReadOnly="True" Width="*" MinWidth="84">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <TextBlock x:Name="SourceLabel" Text="{Binding HeaderSource}" VerticalAlignment="Center"/>
+                                        <CheckBox x:Name="IgnoreColumn" Visibility="Collapsed" VerticalAlignment="Center"
+                                                  Content="{loc:Loc supplierExcelImport.ignoreColumn}"
+                                                  IsChecked="{Binding IsExplicitlyIgnored, Mode=OneWay}"
+                                                  Command="{Binding DataContext.ToggleIgnoreCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                  CommandParameter="{Binding}"/>
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding RequiresExplicitMapping}" Value="True">
+                                            <Setter TargetName="SourceLabel" Property="Visibility" Value="Collapsed"/>
+                                            <Setter TargetName="IgnoreColumn" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.columnConfidence}" Binding="{Binding Confidence}" IsReadOnly="True" Width="*"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.columnSampleValues}" Binding="{Binding SampleValues}" IsReadOnly="True" Width="3*"/>
                     </DataGrid.Columns>

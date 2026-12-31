@@ -264,7 +264,8 @@ namespace Win7POS.Data.Online
                         response.Code,
                         response.Denied,
                         run,
-                        fence).ConfigureAwait(false);
+                        fence,
+                        transientOutage: PosAdminWebClient.IsTransientOutboxOutage(response)).ConfigureAwait(false);
                 }
 
                 var remote = response.Value;
@@ -460,7 +461,8 @@ namespace Win7POS.Data.Online
             string code,
             bool denied,
             DrainAccumulator run,
-            OnlineSyncAttemptFence fence)
+            OnlineSyncAttemptFence fence,
+            bool transientOutage = false)
         {
             var normalizedCode = denied || IsAuthDenied(code)
                 ? "auth_denied"
@@ -494,8 +496,7 @@ namespace Win7POS.Data.Online
                 normalizedCode,
                 failureKind,
                 run,
-                allowPermanentBlock:
-                    failureKind != SyncFailureKind.AuthenticationDenied,
+                allowPermanentBlock: !transientOutage && failureKind != SyncFailureKind.AuthenticationDenied,
                 fence: fence).ConfigureAwait(false);
             return failureKind == SyncFailureKind.AuthenticationDenied;
         }

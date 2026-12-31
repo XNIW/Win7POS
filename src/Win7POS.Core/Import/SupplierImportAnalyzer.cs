@@ -11,6 +11,9 @@ namespace Win7POS.Core.Import
 {
     public static class SupplierImportAnalyzer
     {
+        // An empty selection or a disabled checkbox is not permission to discard an ambiguous price.
+        public const string IgnoreColumnOverride = "__ignore_column__";
+
         private const int MaxPatternSampleRows = 40;
         private const int CancellationCheckRowInterval = 64;
         private const int LegacyHeaderAliasFastPath = 3;
@@ -67,6 +70,20 @@ namespace Win7POS.Core.Import
 
         private static readonly HashSet<string> CanonicalKeys =
             new HashSet<string>(AndroidImportKeys.AllKeys, StringComparer.Ordinal);
+
+        // Resolve complete labels before considering fragments such as "precio" or "cantidad".
+        private static readonly Dictionary<string, string[]> ExactHeaders = HeaderAliasOrder
+            .SelectMany(key => HeaderAliases[key].Concat(new[] { key })
+                .Select(alias => new { Label = NormalizeHeader(alias), Key = key }))
+            .Where(item => item.Label.Length != 0)
+            .GroupBy(item => item.Label, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.Key).Distinct().ToArray(),
+                StringComparer.Ordinal);
+
+        private static readonly HashSet<string> InventoryLabels = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "stock", "stockquantity", "giacenza", "scorte", "existencias", "库存", "库存数量"
+        };
 
         public static SupplierExcelRawTable BuildRawTable(string sheetName, IReadOnlyList<IReadOnlyList<string>> rawRows)
         {
@@ -227,6 +244,23 @@ namespace Win7POS.Core.Import
             foreach (var col in columns) result.Columns.Add(col);
             result.SourceRowCount = table.Rows.Count;
 
+            foreach (var column in columns.Where(c => c.HeaderSource == "ambiguous"))
+            {
+                var roles = ExactHeaders[HeaderLabel(column.OriginalHeader)];
+                result.Errors.Add(new SupplierImportError("supplier_import_ambiguous_role|" +
+                    string.Join(" / ", roles) + "|" + (column.ColumnIndex + 1).ToString(CultureInfo.InvariantCulture),
+                    result.HeaderRowNumber, string.Empty));
+            }
+            // Keep the mapping available for correction, but never offer ambiguous rows to the writer.
+            foreach (var group in columns.Where(c => c.IsEnabled && !c.IsGenerated && !string.IsNullOrEmpty(c.CanonicalKey))
+                .GroupBy(c => c.CanonicalKey, StringComparer.Ordinal).Where(g => g.Count() > 1))
+            {
+                var positions = string.Join(", ", group.Select(c => (c.ColumnIndex + 1).ToString(CultureInfo.InvariantCulture)));
+                result.Errors.Add(new SupplierImportError("supplier_import_ambiguous_columns|" + group.Key + "|" + positions,
+                    result.HeaderRowNumber, string.Empty));
+            }
+            if (result.Errors.Count != 0) return result;
+
             var existingByBarcode = new Dictionary<string, ProductDetailsRow>(StringComparer.OrdinalIgnoreCase);
             var existingIndex = 0;
             foreach (var product in existingProducts ?? Enumerable.Empty<ProductDetailsRow>())
@@ -245,11 +279,9 @@ namespace Win7POS.Core.Import
             }
 
             // The import template distinguishes delivery quantity from an inventory snapshot.
-            // Classify once, using the same final column that BuildRowMap selects.
-            var quantityColumn = columns.LastOrDefault(column => column.CanonicalKey == AndroidImportKeys.Quantity);
+            var quantityColumn = columns.FirstOrDefault(column => column.CanonicalKey == AndroidImportKeys.Quantity);
             var delivery = quantityColumn != null && !NormalizedHeaderFragments(quantityColumn.OriginalHeader)
-                .Any(header => header == "stock" || header == "stockquantity" || header == "giacenza" ||
-                    header == "scorte" || header == "existencias" || header == "库存" || header == "库存数量");
+                .Any(InventoryLabels.Contains);
             var pendingByBarcode = new Dictionary<string, PendingRow>(StringComparer.OrdinalIgnoreCase);
             var rawIndex = 0;
             foreach (var raw in table.Rows)
@@ -727,13 +759,6 @@ namespace Win7POS.Core.Import
                 .ToList();
         }
 
-        private static bool HeaderMatchesAlias(string rawHeader, string alias)
-        {
-            var normalizedAlias = NormalizeHeader(alias);
-            return normalizedAlias.Length > 0 &&
-                NormalizedHeaderFragments(rawHeader).Contains(normalizedAlias, StringComparer.Ordinal);
-        }
-
         private static List<List<string>> NormalizeRows(
             IReadOnlyList<IReadOnlyList<string>> rawRows,
             CancellationToken cancellationToken)
@@ -768,7 +793,8 @@ namespace Win7POS.Core.Import
             for (var index = 0; index < profiles.Count; index++)
             {
                 if (profiles[index].AliasHits >= LegacyHeaderAliasFastPath &&
-                    index + 1 < profiles.Count && profiles[index + 1].LooksDataLike)
+                    index + 1 < profiles.Count && (profiles[index + 1].LooksDataLike ||
+                        IsSparseQuantityRow(rows[index], profiles[index + 1])))
                 {
                     explicitHeaderIndex = index;
                     break;
@@ -849,6 +875,15 @@ namespace Win7POS.Core.Import
                 "single-row-fallback");
         }
 
+        // A blank count can leave just the barcode, name and delivered quantity.
+        private static bool IsSparseQuantityRow(IEnumerable<string> header, RowProfile row)
+        {
+            if (row.NonBlankCount != 3 || row.NumericCount != 2 || row.TextCount != 1) return false;
+            var keys = new HashSet<string>(header.Select(CanonicalHeaderKey), StringComparer.Ordinal);
+            return keys.Contains(AndroidImportKeys.Barcode) && keys.Contains(AndroidImportKeys.ProductName) &&
+                (keys.Contains(AndroidImportKeys.RealQuantity) || keys.Contains(AndroidImportKeys.Quantity));
+        }
+
         private static List<RowProfile> BuildRowProfiles(
             IReadOnlyList<List<string>> rows,
             CancellationToken cancellationToken)
@@ -926,18 +961,32 @@ namespace Win7POS.Core.Import
             return row;
         }
 
+        private static string HeaderLabel(string rawHeader)
+        {
+            var label = NormalizeHeader(rawHeader);
+            // The currency qualifier belongs to the whole price label, not to the word "precio".
+            if (label.EndsWith("clp", StringComparison.Ordinal))
+            {
+                var field = label.Substring(0, label.Length - 3);
+                if (ExactHeaders.TryGetValue(field, out var keys) &&
+                    keys.Any(key => key.EndsWith("Price", StringComparison.Ordinal))) return field;
+            }
+            return label;
+        }
+
+        private static bool HeaderMatchesAlias(string normalizedLabel, string key)
+        {
+            return ExactHeaders.TryGetValue(normalizedLabel, out var keys) &&
+                keys.Contains(key, StringComparer.Ordinal);
+        }
+
         private static string CanonicalHeaderKey(string rawHeader)
         {
+            var label = HeaderLabel(rawHeader);
+            if (ExactHeaders.TryGetValue(label, out var exact)) return exact[0];
             var fragments = NormalizedHeaderFragments(rawHeader);
-            if (fragments.Count == 0) return string.Empty;
             foreach (var key in HeaderAliasOrder)
-            {
-                string[] aliases;
-                if (!HeaderAliases.TryGetValue(key, out aliases)) continue;
-                if (fragments.Contains(NormalizeHeader(key), StringComparer.Ordinal)) return key;
-                if (aliases.Any(alias => fragments.Contains(NormalizeHeader(alias), StringComparer.Ordinal)))
-                    return key;
-            }
+                if (fragments.Any(fragment => HeaderMatchesAlias(fragment, key))) return key;
             return string.Empty;
         }
 
@@ -989,22 +1038,32 @@ namespace Win7POS.Core.Import
 
             if (hasHeader)
             {
+                var labels = columns.Select(c => HeaderLabel(c.OriginalHeader)).ToArray();
+                var keys = columns.Select(c => CanonicalHeaderKey(c.OriginalHeader)).ToArray();
+                for (var index = 0; index < labels.Length; index++)
+                {
+                    if (!ExactHeaders.TryGetValue(labels[index], out var roles) || roles.Length < 2 ||
+                        !roles.Contains(AndroidImportKeys.PurchasePrice)) continue;
+                    // A shared price alias must be mapped or explicitly ignored, never guessed by value.
+                    keys[index] = string.Empty;
+                    columns[index].HeaderSource = "ambiguous";
+                    columns[index].RequiresExplicitMapping = true;
+                    used.Add(index);
+                }
+                // Keep the legacy mapping for Stock alone. With another quantity, treat it
+                // as a count so two competing absolute columns require an explicit choice.
+                if (keys.Contains(AndroidImportKeys.RealQuantity) || Enumerable.Range(0, keys.Length)
+                    .Any(i => keys[i] == AndroidImportKeys.Quantity && !InventoryLabels.Contains(labels[i])))
+                {
+                    for (var i = 0; i < keys.Length; i++)
+                        if (InventoryLabels.Contains(labels[i])) keys[i] = AndroidImportKeys.RealQuantity;
+                }
                 foreach (var key in HeaderAliasOrder)
                 {
-                    string[] aliases;
-                    if (!HeaderAliases.TryGetValue(key, out aliases)) continue;
-                    var found = -1;
-                    for (var column = 0; column < columns.Count; column++)
-                    {
-                        if (used.Contains(column)) continue;
-                        var rawHeader = columns[column].OriginalHeader ?? string.Empty;
-                        if (HeaderMatchesAlias(rawHeader, key) || aliases.Any(alias => HeaderMatchesAlias(rawHeader, alias)))
-                        {
-                            found = column;
-                            break;
-                        }
-                    }
-                    if (found < 0) continue;
+                    var matches = Enumerable.Range(0, columns.Count).Where(i => keys[i] == key)
+                        .OrderByDescending(i => ExactHeaders.ContainsKey(labels[i])).ToArray();
+                    if (matches.Length == 0) continue;
+                    var found = matches[0];
                     if (ShouldSkipHeaderAlias(key, columns[found].OriginalHeader, samples[found]))
                     {
                         decisions[key] = FieldDecision(
@@ -1016,7 +1075,16 @@ namespace Win7POS.Core.Import
                         continue;
                     }
 
-                    AssignAlias(columns, used, key, found);
+                    // Preserve duplicate financial and stock columns for explicit review.
+                    // Otherwise pattern inference could silently reuse one for an unrelated field.
+                    foreach (var index in matches)
+                    {
+                        if (index == found || key == AndroidImportKeys.Barcode || key == AndroidImportKeys.Quantity ||
+                            key == AndroidImportKeys.RealQuantity || key == AndroidImportKeys.PurchasePrice ||
+                            key == AndroidImportKeys.RetailPrice || key == AndroidImportKeys.OldRetailPrice ||
+                            key == AndroidImportKeys.OldPurchasePrice || key == AndroidImportKeys.DiscountedPrice)
+                            AssignAlias(columns, used, key, index);
+                    }
                     decisions[key] = FieldDecision(
                         key,
                         found,
@@ -1942,7 +2010,8 @@ namespace Win7POS.Core.Import
                     Confidence = c.Confidence ?? ConfidenceForSource(c.HeaderSource),
                     SampleValues = c.SampleValues ?? string.Empty,
                     IsEnabled = c.IsEnabled,
-                    IsGenerated = c.IsGenerated
+                    IsGenerated = c.IsGenerated,
+                    RequiresExplicitMapping = c.RequiresExplicitMapping
                 })
                 .ToList();
         }
@@ -1955,6 +2024,17 @@ namespace Win7POS.Core.Import
                 var column = columns.FirstOrDefault(c => c.ColumnIndex == pair.Key);
                 if (column == null) continue;
                 var key = (pair.Value ?? string.Empty).Trim();
+                if (column.RequiresExplicitMapping && !CanonicalKeys.Contains(key))
+                {
+                    if (key == IgnoreColumnOverride)
+                    {
+                        column.IsExplicitlyIgnored = true;
+                        column.HeaderSource = "ignored";
+                    }
+                    continue;
+                }
+                // A complete override map may include unchanged generated placeholders.
+                if (column.HeaderSource == "generated" && key == column.CanonicalKey) continue;
                 column.CanonicalKey = CanonicalKeys.Contains(key) ? key : string.Empty;
                 column.HeaderSource = string.IsNullOrEmpty(column.CanonicalKey) ? "unknown" : "manual";
                 column.Confidence = string.IsNullOrEmpty(column.CanonicalKey) ? "low" : "high";

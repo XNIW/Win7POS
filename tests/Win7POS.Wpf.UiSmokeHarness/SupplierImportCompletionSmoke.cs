@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using System.Windows.Threading;
+using ClosedXML.Excel;
 using Dapper;
 using Win7POS.Core;
 using Win7POS.Core.Import;
@@ -41,6 +42,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 return true;
             };
             var service = new SupplierExcelImportWorkflowService(authorize);
+            await CheckAmbiguousWizardAsync();
             await CheckRetailHistoryAndAdminBoundsAsync(service, lines);
             var rows = MakeRows(20000, "IMPORT-BASELINE-");
             await service.BuildSyncPreviewAsync(rows);
@@ -346,6 +348,146 @@ namespace Win7POS.Wpf.UiSmokeHarness
 
         private static void Require(bool condition, string message) => FunctionalCompletionSmoke.Require(condition, message);
 
+        private static async Task CheckAmbiguousWizardAsync()
+        {
+            await CheckPriceChoiceAsync(false);
+            await CheckPriceChoiceAsync(true);
+        }
+
+        private static async Task CheckPriceChoiceAsync(bool ignore)
+        {
+            var directory = Path.Combine(AppPaths.DataDirectory, "mapping-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            var file = Path.Combine(directory, "supplier.xlsx");
+            void WriteFile(bool swapped)
+            {
+                using var book = new XLWorkbook();
+                var sheet = book.Worksheets.Add("Proveedor");
+                var headers = new[] { "Barcode", "Name", "售价", "Cantidad" };
+                var values = new[] { "000123", "Tazza", "2300", "2" };
+                for (var index = 0; index < headers.Length; index++)
+                {
+                    var source = swapped && index >= 2 ? 5 - index : index;
+                    sheet.Cell(1, index + 1).Value = headers[source];
+                    sheet.Cell(2, index + 1).Value = values[source];
+                }
+                book.SaveAs(file);
+            }
+
+            WriteFile(false);
+            var options = PosDbOptions.ForPath(Path.Combine(directory, "wizard.db"));
+            using var lease = PosDatabaseAuthorityLease.AcquireSyntheticNew(options);
+            SeedShop(options);
+            var factory = new SqliteConnectionFactory(options);
+            using (var db = factory.Open())
+                db.Execute(@"INSERT INTO products(barcode,name,unitPrice) VALUES('000123','Tazza',2000);
+INSERT INTO product_meta(barcode,purchase_price,stock_qty) VALUES('000123',1100,4.5)");
+
+            var service = new SupplierExcelImportWorkflowService(() => true, options, null);
+            var completion = new FixtureCompletion();
+            SupplierExcelImportViewModel Wizard() => new SupplierExcelImportViewModel(service,
+                completionDialogService: completion) { SelectedPath = file };
+            async Task Execute(SupplierExcelImportViewModel vm, ICommand command)
+            {
+                Require(command.CanExecute(null), "wizard command disabled at step " + vm.StepIndex + " " + vm.Status);
+                command.Execute(null);
+                await WaitUntilIdleAsync(vm);
+            }
+            void CheckState(long price, decimal stock, int history, int queued)
+            {
+                using var db = factory.Open();
+                Require(db.ExecuteScalar<int>(@"SELECT count(*) FROM products JOIN product_meta USING(barcode)
+WHERE barcode='000123' AND unitPrice=@price AND stock_qty=@stock AND purchase_price=1100", new { price, stock }) == 1 &&
+                    db.ExecuteScalar<int>("SELECT count(*) FROM product_price_history") == history &&
+                    db.ExecuteScalar<int>("SELECT count(*) FROM catalog_import_outbox") == queued, "mapping changed price, stock or ledger");
+            }
+            bool Blocked(SupplierExcelImportViewModel vm, int position) =>
+                vm.StepIndex == 1 && !vm.CanApply && vm.SyncPreview == null && vm.EditableRows.Count == 0 &&
+                vm.Errors.Any(issue => issue.SourceMessage.StartsWith("supplier_import_ambiguous_role|", StringComparison.Ordinal) &&
+                    issue.Message.Contains(position.ToString(CultureInfo.InvariantCulture))) &&
+                vm.Status != PosLocalization.T("supplierExcelImport.mapBarcodeBeforeContinue");
+
+            var failures = new List<string>();
+            foreach (var route in ignore ? Array.Empty<string>() : new[] { "back", "other", "disabled" })
+            {
+                var vm = Wizard();
+                await Execute(vm, vm.AnalyzeCommand);
+                Require(Blocked(vm, 3), "price alias not detected in column 3");
+                if (route == "back")
+                {
+                    vm.BackCommand.Execute(null);
+                    await Execute(vm, vm.AnalyzeCommand);
+                }
+                else if (route == "other") vm.Columns[1].IsEnabled = false;
+                else vm.Columns[2].CanonicalKey = AndroidImportKeys.RetailPrice;
+                if (vm.NextCommand.CanExecute(null)) await Execute(vm, vm.NextCommand);
+                if (vm.SyncPreviewCommand.CanExecute(null)) await Execute(vm, vm.SyncPreviewCommand);
+                CheckState(2000, 4.5m, 0, 0);
+                if (!Blocked(vm, 3)) failures.Add(route + " step=" + vm.StepIndex + " canApply=" + vm.CanApply);
+            }
+            Require(failures.Count == 0, "ambiguous wizard " + string.Join(", ", failures));
+
+            var wizard = Wizard();
+            await Execute(wizard, wizard.AnalyzeCommand);
+            var price = wizard.Columns[2];
+            if (ignore)
+            {
+                Require(wizard.ToggleIgnoreCommand.CanExecute(price), "ignore unavailable");
+                wizard.ToggleIgnoreCommand.Execute(price);
+                wizard.ToggleIgnoreCommand.Execute(price);
+                Require(!wizard.NextCommand.CanExecute(null), "undo ignore bypassed the choice");
+                wizard.ToggleIgnoreCommand.Execute(price);
+            }
+            else
+            {
+                price.CanonicalKey = AndroidImportKeys.RetailPrice;
+                Require(!wizard.NextCommand.CanExecute(null), "disabled price mapping accepted");
+                price.IsEnabled = true;
+            }
+            // Cancel during the real asynchronous recapture. A subsequent analysis of
+            // the same bytes must preserve this decision, including explicit exclusion.
+            wizard.BackCommand.Execute(null);
+            wizard.AnalyzeCommand.Execute(null);
+            Require(wizard.IsBusy, "analysis did not start");
+            wizard.CancelCommand.Execute(null);
+            await WaitUntilIdleAsync(wizard);
+            Require(wizard.Status == PosLocalization.T("supplierExcelImport.statusAnalysisCancelled") &&
+                !wizard.CanApply && wizard.SyncPreview == null, "cancel exposed a preview");
+            await Execute(wizard, wizard.AnalyzeCommand);
+            Require(wizard.Columns[2].IsExplicitlyIgnored == ignore &&
+                (ignore || wizard.Columns[2].IsEnabled && wizard.Columns[2].CanonicalKey == AndroidImportKeys.RetailPrice) &&
+                wizard.Columns[0].HeaderSource == "alias", "lost manual choice or promoted an automatic proposal");
+            await Execute(wizard, wizard.NextCommand);
+            await Execute(wizard, wizard.SyncPreviewCommand);
+            Require(wizard.CanApply && wizard.SyncPreview.UpdatedProducts.Single().Updated.Quantity == "6.5",
+                "valid price decision did not produce the expected preview");
+            WriteFile(true);
+            await Execute(wizard, wizard.ApplyCommand);
+            Require(!wizard.CanApply && wizard.IsSyncPreviewStale && completion.Calls == 0, "changed file applied");
+            CheckState(2000, 4.5m, 0, 0);
+            for (var step = 3; step > 0; step--) await Execute(wizard, wizard.BackCommand);
+            await Execute(wizard, wizard.AnalyzeCommand);
+            Require(Blocked(wizard, 4) && wizard.Columns[2].CanonicalKey == AndroidImportKeys.Quantity &&
+                !wizard.Columns[3].IsExplicitlyIgnored, "old index decision survived file replacement");
+            var moved = wizard.Columns[3];
+            if (ignore) wizard.ToggleIgnoreCommand.Execute(moved);
+            else
+            {
+                moved.CanonicalKey = AndroidImportKeys.RetailPrice;
+                moved.IsEnabled = true;
+            }
+            await Execute(wizard, wizard.NextCommand);
+            await Execute(wizard, wizard.SyncPreviewCommand);
+            CheckState(2000, 4.5m, 0, 0);
+            Require(wizard.ApplyCommand.CanExecute(null), "new preview not ready");
+            wizard.ApplyCommand.Execute(null);
+            wizard.ApplyCommand.Execute(null);
+            await WaitUntilIdleAsync(wizard);
+            Require(wizard.LastApplyResult?.Success == true && completion.Calls == 1 &&
+                !wizard.ApplyCommand.CanExecute(null), "double confirmation or failed apply " + wizard.Status);
+            CheckState(ignore ? 2000 : 2300, 6.5m, ignore ? 0 : 1, 1);
+        }
+
         private static async Task CheckWizardCancellationAsync(Func<bool> authorize, List<string> lines)
         {
             var factory = new SqliteConnectionFactory(PosDbOptions.Default());
@@ -530,9 +672,9 @@ namespace Win7POS.Wpf.UiSmokeHarness
             "heartbeat_interval_ms=10; regression_budget=worker must yield before DB/CPU and Dispatcher must tick during operation"
         };
 
-        private static void SeedShop()
+        private static void SeedShop(PosDbOptions options = null)
         {
-            var options = PosDbOptions.Default();
+            options = options ?? PosDbOptions.Default();
             DbInitializer.EnsureCreated(options);
             using (var connection = new SqliteConnectionFactory(options).Open())
             {

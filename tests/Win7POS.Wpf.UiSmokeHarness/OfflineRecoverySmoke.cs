@@ -39,6 +39,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
         private PosTrustedDeviceSession _session;
         private long _now = DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeMilliseconds();
         private readonly HashSet<string> _accepted = new HashSet<string>();
+        private readonly Dictionary<string, byte[]> _submitted = new Dictionary<string, byte[]>();
         private string _fault;
         private Func<Task<OutboxDrainResult>> _competingDrain;
         private bool _duplicateDispatch;
@@ -79,6 +80,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     _fault = null;
                     _sends = 0;
                     _accepted.Clear();
+                    _submitted.Clear();
                     try { await test(); }
                     catch (Exception ex) { failures.Add(test.Method.Name + " " + ex.Message); }
                 }
@@ -192,9 +194,22 @@ namespace Win7POS.Wpf.UiSmokeHarness
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(stream.ToArray()) };
         }
 
+        private HttpResponseMessage Outage(string key, byte[] operation)
+        {
+            if (_submitted.TryGetValue(key, out var saved))
+                Require(operation.SequenceEqual(saved), "retry changed operation bytes");
+            else
+                _submitted.Add(key, operation);
+            _sends++;
+            if (_fault == "dns")
+                throw new HttpRequestException("synthetic", new WebException("synthetic", WebExceptionStatus.NameResolutionFailure));
+            if (_fault == "http_5xx")
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{}") };
+            return null;
+        }
+
         private bool Accept(string key, Action apply = null)
         {
-            _sends++;
             if (_fault == "timeout") throw new TaskCanceledException();
             if (_fault == "network_error") throw new HttpRequestException();
             var first = _accepted.Add(key);
@@ -221,6 +236,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 _sends++;
                 return Reply(new PosSalesSyncResponse { Ok = false, Code = _fault });
             }
+            var outage = Outage(request.Batch.IdempotencyKey, body);
+            if (outage != null) return outage;
             var accepted = Accept(request.Batch.IdempotencyKey);
             return Reply(new PosSalesSyncResponse
             {
@@ -275,18 +292,18 @@ namespace Win7POS.Wpf.UiSmokeHarness
             Require(Value<int>(_a, "SELECT count(*) FROM sales_sync_outbox WHERE attempt_count=0") == 2 && _sends == 0,
                 "offline registration attempted transport");
             Execute("UPDATE sales_sync_outbox SET attempt_count=10 WHERE sale_id=" + sale);
-            await InterruptAsync("sales_sync_outbox", "sale_id=" + sale, SalesAsync);
+            await InterruptAsync("sales_sync_outbox", "sale_id=" + sale, SalesAsync, serviceUnavailableFirst: true);
             Require(_accepted.Count == 1, "refund sent before sale acknowledgement");
             Execute("UPDATE sales_sync_outbox SET attempt_count=10, next_retry_at=" + (_now + 901000) + " WHERE sale_id=" + refund);
             await ResumeAsync("sales_sync_outbox", "sale_id=" + sale, SalesAsync);
             await InterruptAsync("sales_sync_outbox", "sale_id=" + refund, SalesAsync);
             await ResumeAsync("sales_sync_outbox", "sale_id=" + refund, SalesAsync);
-            Require(_accepted.Count == 2 && _sends == 8 &&
+            Require(_accepted.Count == 2 && _submitted.Count == 2 && _sends == 12 &&
                 Value<decimal>(_a, "SELECT stock_qty FROM product_meta WHERE barcode='GEN'") == 4.5m &&
                 Value<int>(_a, "SELECT count(*) FROM sales WHERE sync_status='acked'") == 2,
                 "sales ledger mismatch");
 
-            Console.WriteLine("sale and refund acknowledged, 8 sends, 2 unique, stock 4.5");
+            Console.WriteLine("sale and refund acknowledged, 12 sends, 2 unique, stock 4.5");
             await SaleAsync("BLOCK");
             _fault = "validation_failed";
             Require((await SalesAsync()).Blocked == 1, "permanent error was retried");
@@ -301,12 +318,15 @@ namespace Win7POS.Wpf.UiSmokeHarness
             _fault = null;
         }
 
-        private async Task InterruptAsync(string table, string filter, Func<Task<OutboxDrainResult>> send)
+        private async Task InterruptAsync(string table, string filter, Func<Task<OutboxDrainResult>> send,
+            bool serviceUnavailableFirst = false)
         {
             var where = " FROM " + table + " WHERE " + filter;
             var payload = Value<string>(_a, "SELECT idempotency_key || payload_hash || payload_json" + where);
             var attempt = 10;
-            foreach (var fault in new[] { "timeout", "network_error", "io_error" })
+            var faults = new[] { "timeout", serviceUnavailableFirst ? "http_5xx" : "dns",
+                serviceUnavailableFirst ? "dns" : "http_5xx", "network_error", "io_error" };
+            foreach (var fault in faults)
             {
                 _fault = fault;
                 if (fault == "network_error") _competingDrain = send;
@@ -320,7 +340,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     Value<string>(_a, "SELECT status" + where) == "retry",
                     table + " " + filter + " #" + attempt + " " + code + " " + result.DiagnosticCode + " blocked=" + result.Blocked);
                 var due = Value<long>(_a, "SELECT next_retry_at" + where);
-                Require(due > _now && due <= _now + 900000 && (await send()).Attempted == 0 &&
+                var backoff = table == "sales_sync_outbox" ? Math.Min(attempt * 10000L, 300000L) : 900000L;
+                Require(due == _now + backoff && (await send()).Attempted == 0 &&
                     Value<string>(_a, "SELECT idempotency_key || payload_hash || payload_json" + where) == payload,
                     "retry ignored schedule or changed operation");
             }
@@ -348,6 +369,15 @@ namespace Win7POS.Wpf.UiSmokeHarness
         {
             var request = Read<PosCatalogImportRequest>(body);
             var row = request.Items.Single();
+            // The import endpoint echoes a changing attempt counter. Compare the entire
+            // operation apart from this required transport metadata, including payload hash.
+            var attempt = request.Batch.AttemptCount;
+            request.Batch.AttemptCount = 0;
+            using var stream = new MemoryStream();
+            new DataContractJsonSerializer(typeof(PosCatalogImportRequest)).WriteObject(stream, request);
+            request.Batch.AttemptCount = attempt;
+            var outage = Outage(request.Batch.IdempotencyKey, stream.ToArray());
+            if (outage != null) return outage;
             var first = Accept(request.Batch.IdempotencyKey, () => _stock = decimal.Parse(row.Quantity, CultureInfo.InvariantCulture));
             return Reply(new PosCatalogImportResponse
             {
@@ -370,7 +400,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             var applier = new SupplierExcelImportApplier(new SqliteConnectionFactory(_a));
             var table = SupplierImportAnalyzer.BuildRawTable("delivery", new IReadOnlyList<string>[]
             {
-                new[] { "barcode", "productName", "purchasePrice", "retailPrice", "quantity" },
+                new[] { "barcode", "productName", "Precio de compra", "Precio de venta", "Cantidad" },
                 new[] { "LOAD", "Tazza", "1100", "2300", "2" }
             });
             var rows = SupplierImportAnalyzer.Analyze(table, Array.Empty<ProductDetailsRow>()).EditableRows.ToArray();
@@ -384,12 +414,12 @@ namespace Win7POS.Wpf.UiSmokeHarness
             Execute("UPDATE catalog_import_outbox SET attempt_count=10");
             await InterruptAsync("catalog_import_outbox", "1=1", SupplierAsync);
             await ResumeAsync("catalog_import_outbox", "1=1", SupplierAsync);
-            Require((await SupplierAsync()).Attempted == 0 && _sends == 4 && _accepted.Count == 1 && _stock == 6.5m &&
+            Require((await SupplierAsync()).Attempted == 0 && _sends == 6 && _submitted.Count == 1 && _accepted.Count == 1 && _stock == 6.5m &&
                 Value<decimal>(_a, "SELECT stock_qty FROM product_meta WHERE barcode='LOAD'") == _stock &&
                 Value<int>(_a, "SELECT count(*) FROM catalog_import_outbox") == 1 &&
                 Value<int>(_a, "SELECT count(*) FROM catalog_import_plan_part") == 1 &&
                 Value<int>(_a, "SELECT count(*) FROM product_price_history") == history && history == 2, "delivery duplicated");
-            Console.WriteLine("delivery acknowledged, 4 sends, 1 part, 2 history rows, stock 6.5");
+            Console.WriteLine("delivery acknowledged, 6 sends, 1 part, 2 history rows, stock 6.5");
             var next = CatalogImportOutboxPayloadBuilder.BuildSupplierExcelPlan(await applier.BuildPreviewAsync(rows), "delivery.xlsx", "qa");
             Require(next.Entries.Single().IdempotencyKey != plan.Entries.Single().IdempotencyKey,
                 "a separate intentional delivery must have its own operation ID");

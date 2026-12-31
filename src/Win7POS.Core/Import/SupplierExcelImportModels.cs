@@ -130,6 +130,19 @@ namespace Win7POS.Core.Import
             }
         }
         public bool IsGenerated { get; set; }
+        public bool RequiresExplicitMapping { get; set; }
+
+        private bool _explicitlyIgnored;
+        public bool IsExplicitlyIgnored
+        {
+            get { return _explicitlyIgnored; }
+            set
+            {
+                if (_explicitlyIgnored == value) return;
+                _explicitlyIgnored = value;
+                OnPropertyChanged();
+            }
+        }
 
         private void OnPropertyChanged([CallerMemberName] string name = null)
         {

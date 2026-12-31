@@ -32,6 +32,7 @@ namespace Win7POS.Wpf.Import
         private int _roundTo = 100;
         private bool _applyOnlyEmptyRetailPrice = true;
         private ImportSource _source;
+        private readonly HashSet<int> _manualColumns = new HashSet<int>();
         private bool _mappingChanged;
         private bool _isBusy;
         private bool _isSyncPreviewStale;
@@ -51,6 +52,9 @@ namespace Win7POS.Wpf.Import
             ColumnKeyOptions = new ObservableCollection<string>(new[] { string.Empty }.Concat(AndroidImportKeys.AllKeys));
             BrowseCommand = new RelayCommand(Browse, () => !IsBusy && StepIndex == 0);
             AnalyzeCommand = new AsyncRelayCommand(AnalyzeAsync, () => !IsBusy && File.Exists(SelectedPath));
+            ToggleIgnoreCommand = new RelayCommand(ToggleIgnore,
+                parameter => !IsBusy && IsStep2 && parameter is SupplierExcelColumn column &&
+                    column.RequiresExplicitMapping && Columns.Contains(column));
             BackCommand = new RelayCommand(Back, () => !IsBusy && StepIndex > 0);
             NextCommand = new AsyncRelayCommand(NextAsync, () => !IsBusy && StepIndex == 1 && CanProceedToStep3);
             SyncPreviewCommand = new AsyncRelayCommand(BuildSyncPreviewAsync, () => !IsBusy && StepIndex == 2 && EditableRows.Count > 0);
@@ -85,6 +89,7 @@ namespace Win7POS.Wpf.Import
 
         public ICommand BrowseCommand { get; }
         public ICommand AnalyzeCommand { get; }
+        public ICommand ToggleIgnoreCommand { get; }
         public ICommand BackCommand { get; }
         public ICommand NextCommand { get; }
         public ICommand SyncPreviewCommand { get; }
@@ -310,7 +315,8 @@ namespace Win7POS.Wpf.Import
         {
             get
             {
-                return Analysis != null &&
+                return Analysis != null && (_mappingChanged || Analysis.Errors.Count == 0) &&
+                    !Analysis.Columns.Any(NeedsMapping) &&
                     Analysis.Columns.Any(c =>
                         c != null &&
                         c.IsEnabled &&
@@ -322,7 +328,7 @@ namespace Win7POS.Wpf.Import
         {
             get
             {
-                return StepIndex == 3 && SyncCanApply;
+                return StepIndex == 3 && SyncCanApply && LastApplyResult?.Success != true;
             }
         }
         public bool HasRetailPriceWarning
@@ -388,11 +394,13 @@ namespace Win7POS.Wpf.Import
             Status = PosLocalization.T("supplierExcelImport.statusAnalyzing");
             try
             {
-                var overrides = Columns.Count == 0
-                    ? null
-                    : Columns.ToDictionary(c => c.ColumnIndex, c => c.IsEnabled ? (c.CanonicalKey ?? string.Empty) : string.Empty);
+                // Keep the last successful source even if this analysis is cancelled.
+                // Never promote untouched suggestions to manual overrides.
+                var manualColumns = Columns.Where(c => _manualColumns.Contains(c.ColumnIndex));
+                var overrides = manualColumns.ToDictionary(c => c.ColumnIndex, c => c.IsExplicitlyIgnored
+                    ? SupplierImportAnalyzer.IgnoreColumnOverride
+                    : c.IsEnabled ? (c.CanonicalKey ?? string.Empty) : string.Empty);
                 var path = SelectedPath;
-                _source = null;
                 _mappingChanged = true;
                 InvalidateSyncPreview();
                 var locked = await Task.Run(() =>
@@ -401,14 +409,16 @@ namespace Win7POS.Wpf.Import
                     return (stream, source);
                 }, cancellation.Token).ConfigureAwait(true);
                 SupplierImportAnalysis result;
+                var sameSource = locked.source.Matches(_source);
                 using (locked.stream)
-                    result = await _service.AnalyzeAsync(path, overrides, cancellation.Token).ConfigureAwait(true);
+                    result = await _service.AnalyzeAsync(path, sameSource ? overrides : null, cancellation.Token).ConfigureAwait(true);
                 cancellation.Token.ThrowIfCancellationRequested();
-                ApplyAnalysis(result);
-                _source = locked.source;
+                if (!sameSource) _manualColumns.Clear();
                 _mappingChanged = false;
+                _source = locked.source;
+                ApplyAnalysis(result);
                 StepIndex = 1;
-                Status = PosLocalization.F(
+                Status = Errors.FirstOrDefault()?.Message ?? PosLocalization.F(
                     "supplierExcelImport.statusAnalysisComplete",
                     SelectedSheetName.Length == 0
                         ? PosLocalization.T("common.unavailableShort")
@@ -477,7 +487,7 @@ namespace Win7POS.Wpf.Import
 
         private async Task ApplyAsync()
         {
-            if (IsBusy || _mappingChanged) return;
+            if (IsBusy || _mappingChanged || LastApplyResult?.Success == true) return;
             if (SyncPreview == null)
             {
                 Status = PosLocalization.T("supplierExcelImport.recalculateBeforeApply");
@@ -538,17 +548,19 @@ namespace Win7POS.Wpf.Import
 
         private void Back()
         {
+            if (StepIndex == 3) ClearSyncPreview();
             if (StepIndex > 0) StepIndex -= 1;
         }
 
         private async Task NextAsync()
         {
             if (StepIndex != 1) return;
+            var previous = _source;
             if (_mappingChanged || _source == null)
                 await AnalyzeAsync().ConfigureAwait(true);
-            if (_mappingChanged || _source == null) return;
+            if (_mappingChanged || _source == null || !_source.Matches(previous)) return;
             if (Analysis != null && CanProceedToStep3) StepIndex = 2;
-            else Status = PosLocalization.T("supplierExcelImport.mapBarcodeBeforeContinue");
+            else Status = Errors.FirstOrDefault()?.Message ?? PosLocalization.T("supplierExcelImport.mapBarcodeBeforeContinue");
         }
 
         private async Task BuildSyncPreviewAsync()
@@ -634,6 +646,8 @@ namespace Win7POS.Wpf.Import
         {
             DetachRows();
             _source = null;
+            _manualColumns.Clear();
+            LastApplyResult = null;
             _mappingChanged = false;
             Analysis = null;
             Columns.Clear();
@@ -742,15 +756,35 @@ namespace Win7POS.Wpf.Import
             Status = PosLocalization.T("supplierExcelImport.syncPreviewStale");
         }
 
+        private static bool NeedsMapping(SupplierExcelColumn column) =>
+            column.RequiresExplicitMapping && !column.IsExplicitlyIgnored &&
+            (!column.IsEnabled || !AndroidImportKeys.AllKeys.Contains(column.CanonicalKey));
+
+        private void ToggleIgnore(object parameter)
+        {
+            if (!ToggleIgnoreCommand.CanExecute(parameter)) return;
+            var column = (SupplierExcelColumn)parameter;
+            column.IsEnabled = false;
+            column.CanonicalKey = string.Empty;
+            column.IsExplicitlyIgnored = !column.IsExplicitlyIgnored;
+        }
+
         private void Column_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
             if (e == null ||
                 e.PropertyName == nameof(SupplierExcelColumn.CanonicalKey) ||
-                e.PropertyName == nameof(SupplierExcelColumn.IsEnabled))
+                e.PropertyName == nameof(SupplierExcelColumn.IsEnabled) ||
+                e.PropertyName == nameof(SupplierExcelColumn.IsExplicitlyIgnored))
             {
+                var column = (SupplierExcelColumn)sender;
+                if (column.IsEnabled || !string.IsNullOrEmpty(column.CanonicalKey))
+                    column.IsExplicitlyIgnored = false;
+                _manualColumns.Add(column.ColumnIndex);
                 _mappingChanged = true;
                 _operationCancellation?.Cancel();
                 InvalidateSyncPreview();
+                if (NeedsMapping(column))
+                    Status = PosLocalization.F("supplierExcelImport.issueAmbiguousRole", column.ColumnIndex + 1);
                 OnPropertyChanged(nameof(CanProceedToStep3));
                 RaiseCanExecuteChanged();
             }
@@ -902,6 +936,7 @@ namespace Win7POS.Wpf.Import
         {
             (BrowseCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (AnalyzeCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+            (ToggleIgnoreCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (BackCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (NextCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
             (SyncPreviewCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
@@ -947,24 +982,21 @@ namespace Win7POS.Wpf.Import
 
         private sealed class RelayCommand : ICommand
         {
-            private readonly Action _execute;
-            private readonly Func<bool> _canExecute;
+            private readonly Action<object> _execute;
+            private readonly Func<object, bool> _canExecute;
 
             public RelayCommand(Action execute, Func<bool> canExecute = null)
+                : this(_ => execute(), _ => canExecute == null || canExecute()) { }
+
+            public RelayCommand(Action<object> execute, Func<object, bool> canExecute)
             {
                 _execute = execute;
                 _canExecute = canExecute;
             }
 
-            public bool CanExecute(object parameter)
-            {
-                return _canExecute == null || _canExecute();
-            }
+            public bool CanExecute(object parameter) => _canExecute(parameter);
 
-            public void Execute(object parameter)
-            {
-                _execute();
-            }
+            public void Execute(object parameter) => _execute(parameter);
 
             public event EventHandler CanExecuteChanged;
             public void RaiseCanExecuteChanged()
@@ -1052,6 +1084,10 @@ namespace Win7POS.Wpf.Import
         {
             var source = (sourceMessage ?? string.Empty).Trim();
             var issue = source.Split('|');
+            if (issue.Length == 3 && issue[0] == "supplier_import_ambiguous_role")
+                return PosLocalization.F("supplierExcelImport.issueAmbiguousRole", issue[2]);
+            if (issue.Length == 3 && issue[0] == "supplier_import_ambiguous_columns")
+                return PosLocalization.F("supplierExcelImport.issueAmbiguousColumns", issue[1], issue[2]);
             if (issue.Length == 3 && issue[0] == "supplier_import_invalid_price")
                 return PosLocalization.F("supplierExcelImport.issueInvalidPrice", issue[1], issue[2]);
             if (issue.Length == 3 && issue[0] == "supplier_import_invalid_text")

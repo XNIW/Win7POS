@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using ClosedXML.Excel;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -16,6 +17,63 @@ namespace Win7POS.Core.Tests.Data;
 [TestClass]
 public sealed class SupplierExcelImportApplierBatchTests
 {
+    [TestMethod]
+    [DataRow(false, "Cantidad", "6.5")]
+    [DataRow(true, "Cantidad contada", "2")]
+    public async Task SupplierHeaders_FileToOutboxPreservesClpRolesAndFinalQuantity(bool reverse, string quantityHeader, string expected)
+    {
+        using var db = TestDb.Create();
+        await SeedProductAsync(db.Factory, "000123");
+        using (var conn = db.Factory.Open())
+            conn.Execute("UPDATE product_meta SET stock_qty=4.5 WHERE barcode='000123'");
+        var path = Path.Combine(db.Root, "proveedor.xlsx");
+        var columns = new[] { ("Barcode", "000123"), ("Name", "Tazza"), ("Precio de compra", "1.200"),
+            ("Precio de venta", "2.300"), ("Precio de venta anterior", "2.000"),
+            ("Precio con descuento", "1.500"), (quantityHeader, "2") };
+        if (reverse) Array.Reverse(columns);
+        using (var workbook = new XLWorkbook())
+        {
+            var sheet = workbook.Worksheets.Add("Proveedor");
+            for (var index = 0; index < columns.Length; ++index)
+            {
+                sheet.Cell(1, index + 1).Value = columns[index].Item1;
+                sheet.Cell(2, index + 1).Value = columns[index].Item2;
+            }
+            workbook.SaveAs(path);
+        }
+        var table = SupplierExcelImportReader.ReadFirstWorksheet(path);
+        var existing = await new ProductRepository(db.Factory).GetDetailsByBarcodeAsync("000123");
+        var analysis = SupplierImportAnalyzer.Analyze(table, new[] { existing });
+        Assert.AreEqual(0, analysis.Errors.Count);
+        var row = analysis.EditableRows.Single();
+        Assert.AreEqual("000123", row.Barcode);
+        Assert.AreEqual("1.200", row.PurchasePrice);
+        Assert.AreEqual("2.300", row.RetailPrice);
+        Assert.AreEqual(AndroidImportKeys.OldRetailPrice, table.Columns.Single(c => c.OriginalHeader == "Precio de venta anterior").CanonicalKey);
+        Assert.AreEqual(AndroidImportKeys.DiscountedPrice, table.Columns.Single(c => c.OriginalHeader == "Precio con descuento").CanonicalKey);
+        var preview = await new SupplierExcelImportApplier(db.Factory).BuildPreviewAsync(analysis.EditableRows);
+        Assert.IsTrue(preview.CanApply);
+        Assert.AreEqual(expected, preview.UpdatedProducts.Single().Updated.Quantity);
+        var applied = await ApplyWithOutboxAsync(db.Factory, preview);
+        Assert.AreEqual(0, applied.Errors, string.Join(" | ", applied.ErrorMessages));
+        var product = await new ProductRepository(db.Factory).GetDetailsByBarcodeAsync("000123");
+        Assert.AreEqual(1200L, (long)product.PurchasePrice);
+        Assert.AreEqual(2300L, product.UnitPrice);
+        Assert.AreEqual(decimal.Parse(expected, CultureInfo.InvariantCulture), product.StockQty);
+        Assert.AreEqual(2L, await ScalarLongAsync(db.Factory, @"SELECT COUNT(*) FROM product_price_history WHERE barcode='000123'
+            AND ((type='purchase' AND old_price=100 AND new_price=1200) OR (type='retail' AND old_price=180 AND new_price=2300))"));
+        var payload = await ScalarStringAsync(db.Factory, "SELECT payload_json FROM catalog_import_outbox");
+        var item = Deserialize<PosCatalogImportRequest>(payload).Items.Single();
+        Assert.AreEqual(expected, item.Quantity);
+        Assert.AreEqual("1200", item.PurchasePrice);
+        Assert.AreEqual("2300", item.RetailPrice);
+        Assert.AreEqual("000123", item.Barcode);
+        var replay = await ApplyWithOutboxAsync(db.Factory, preview);
+        Assert.IsTrue(replay.Errors > 0);
+        Assert.AreEqual(1L, await ScalarLongAsync(db.Factory, "SELECT COUNT(*) FROM catalog_import_outbox"));
+        Assert.AreEqual(2L, await ScalarLongAsync(db.Factory, "SELECT COUNT(*) FROM product_price_history"));
+    }
+
     [TestMethod]
     public async Task GroupedPesosSurviveMarkupPreviewAndWrite()
     {
@@ -890,7 +948,7 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
         }
 
         public SqliteConnectionFactory Factory { get; }
-        private string Root { get; }
+        public string Root { get; }
 
         public static TestDb Create()
         {

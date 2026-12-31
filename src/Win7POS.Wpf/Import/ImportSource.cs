@@ -43,6 +43,10 @@ namespace Win7POS.Wpf.Import
             }
         }
 
+        internal bool Matches(ImportSource other) =>
+            other != null && string.Equals(_path, other._path, StringComparison.OrdinalIgnoreCase) &&
+            System.Linq.Enumerable.SequenceEqual(_digest, other._digest);
+
         internal FileStream Verify(CancellationToken token)
         {
             var stream = Open(_path);

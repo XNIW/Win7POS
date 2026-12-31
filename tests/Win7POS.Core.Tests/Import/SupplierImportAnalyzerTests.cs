@@ -8,6 +8,174 @@ namespace Win7POS.Core.Tests.Import;
 public sealed class SupplierImportAnalyzerTests
 {
     [TestMethod]
+    [DataRow("Cantidad", "6.5")]
+    [DataRow("Stock", "2")]
+    [DataRow("Cantidad contada", "2")]
+    [DataRow("Quantità contata", "2")]
+    [DataRow("Counted quantity", "2")]
+    [DataRow("实点数量", "2")]
+    public void SupplierHeaders_DeliveryAddsAndCountsReplace(string header, string expected)
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", header, "Precio de venta" },
+            new[] { "000123", "Tazza", "2", "2.300" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.AreEqual("000123", result.EditableRows.Single().Barcode);
+        Assert.AreEqual(expected, result.UpdatedProducts.Single().Updated.Quantity, header);
+    }
+
+    [TestMethod]
+    [DataRow("Cantidad contada", false, "2", "2")]
+    [DataRow("Cantidad contada", true, "2", "2")]
+    [DataRow("Counted quantity", true, "0", "0")]
+    [DataRow("Quantità contata", false, "", "7.5")]
+    [DataRow("实点数量", true, "2", "2")]
+    [DataRow("Stock", true, "2", "2")]
+    [DataRow("Stock", false, "2", "2")]
+    public void SupplierHeaders_CountWinsInEitherOrderAndBlankIsNotZero(
+        string countHeader, bool countFirst, string count, string expected)
+    {
+        var table = SupplierTable(
+            new[] { "Barcode", "Name", countFirst ? countHeader : "Cantidad", countFirst ? "Cantidad" : countHeader },
+            new[] { "000123", "Tazza", countFirst ? count : "3", countFirst ? "3" : count });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.AreEqual(expected, result.UpdatedProducts.Single().Updated.Quantity);
+        Assert.AreEqual(count.Length == 0, result.EditableRows.Single().IsDeliveryQuantity);
+    }
+
+    [TestMethod]
+    [DataRow("Precio de venta", "RetailPrice", "retailPrice")]
+    [DataRow("Precio de compra", "Costo", "purchasePrice")]
+    [DataRow("Cantidad", "Qty", "quantity")]
+    public void SupplierHeaders_DuplicateTargetsRequireExplicitMapping(string first, string second, string key)
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", first, second },
+            new[] { "000123", "Tazza", "2500", "25" });
+        var blocked = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, blocked.EditableRows.Count);
+        Assert.AreEqual(0, blocked.UpdatedProducts.Count);
+        var issue = blocked.Errors.Single().Message;
+        StringAssert.Contains(issue, key);
+        StringAssert.Contains(issue, "3, 4");
+        var resolved = SupplierImportAnalyzer.Analyze(table, ExistingCup(),
+            new Dictionary<int, string> { [2] = "", [3] = key });
+        Assert.AreEqual(0, resolved.Errors.Count);
+        Assert.AreEqual("manual", resolved.Columns[3].HeaderSource);
+        Assert.AreEqual("25", key == "retailPrice" ? resolved.EditableRows.Single().RetailPrice :
+            key == "purchasePrice" ? resolved.EditableRows.Single().PurchasePrice : resolved.EditableRows.Single().Quantity);
+    }
+
+    [TestMethod]
+    public void SupplierHeaders_OldOrDiscountedPricesAloneNeverBecomeCost()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "Precio de venta anterior", "Precio con descuento" },
+            new[] { "000123", "Tazza", "2000", "1500" });
+        var row = SupplierImportAnalyzer.Analyze(table, ExistingCup()).EditableRows.Single();
+        Assert.AreEqual("", row.PurchasePrice);
+        Assert.AreEqual("", row.RetailPrice);
+        Assert.IsFalse(row.HasPurchasePriceSource);
+    }
+
+    [TestMethod]
+    public void SupplierHeaders_SharedPriceAliasRequiresAnExplicitChoice()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "售价", "Cantidad" },
+            new[] { "000123", "Tazza", "2300", "2" });
+        var blocked = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, blocked.EditableRows.Count);
+        StringAssert.Contains(blocked.Errors.Single().Message, "3");
+        var resolved = SupplierImportAnalyzer.Analyze(table, ExistingCup(),
+            new Dictionary<int, string> { [2] = AndroidImportKeys.RetailPrice });
+        Assert.AreEqual("2300", resolved.EditableRows.Single().RetailPrice);
+        Assert.AreEqual("", resolved.EditableRows.Single().PurchasePrice);
+    }
+
+    [TestMethod]
+    [DataRow("", "4.5")]
+    [DataRow("0", "0")]
+    public void SupplierHeaders_BlankCountPreservesExistingStock(string count, string expected)
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "Precio de venta", "Cantidad contada" },
+            new[] { "000123", "Tazza", "2300", count });
+        var analysis = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, analysis.Errors.Count);
+        Assert.AreEqual(expected, analysis.UpdatedProducts.Single().Updated.Quantity);
+    }
+
+    [TestMethod]
+    public void SupplierHeaders_CountAndStockAreTwoAbsoluteTargets()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "Stock", "Cantidad contada" },
+            new[] { "000123", "Tazza", "9", "2" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, result.EditableRows.Count);
+        StringAssert.Contains(result.Errors.Single().Message, "3, 4");
+    }
+
+    [TestMethod]
+    public void SupplierHeaders_WholePriceLabelsSurviveCurrencySuffixes()
+    {
+        var table = SupplierTable(
+            new[] { "Barcode", "Name", "Precio de venta (CLP)", "Precio con descuento (CLP)", "Precio de compra (CLP)" },
+            new[] { "000123", "Tazza", "2300", "1500", "1200" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.AreEqual("2300", result.EditableRows.Single().RetailPrice);
+        Assert.AreEqual("1200", result.EditableRows.Single().PurchasePrice);
+    }
+
+    [TestMethod]
+    public void SupplierHeaders_WizardOverrideDoesNotCompeteWithGeneratedCost()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "售价", "Cantidad" },
+            new[] { "000123", "Tazza", "1200", "2" });
+        var blocked = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        var mapping = blocked.Columns.ToDictionary(c => c.ColumnIndex, c => c.IsEnabled ? c.CanonicalKey : "");
+        mapping[2] = AndroidImportKeys.PurchasePrice;
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup(), mapping);
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.AreEqual("1200", result.EditableRows.Single().PurchasePrice);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(" ")]
+    [DataRow("unrecognized")]
+    public void AmbiguousPrice_EmptyOrInvalidOverrideDoesNotConsentToSkipping(string choice)
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "售价", "Cantidad" },
+            new[] { "000123", "Tazza", "2300", "2" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup(),
+            new Dictionary<int, string> { [1] = "", [2] = choice });
+        Assert.AreEqual("ambiguous", result.Columns[2].HeaderSource);
+        Assert.AreEqual(0, result.EditableRows.Count);
+        Assert.AreEqual(0, result.UpdatedProducts.Count);
+        StringAssert.EndsWith(result.Errors.Single().Message, "|3");
+    }
+
+    [TestMethod]
+    public void AmbiguousPrice_ExplicitIgnoreKeepsPriceAndDoesNotMutateTheProposal()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "售价", "Cantidad" },
+            new[] { "000123", "Tazza", "2300", "2" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup(),
+            new Dictionary<int, string> { [2] = SupplierImportAnalyzer.IgnoreColumnOverride });
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.IsTrue(result.Columns[2].IsExplicitlyIgnored);
+        Assert.IsFalse(result.EditableRows.Single().HasRetailPriceSource);
+        Assert.AreEqual("6.5", result.UpdatedProducts.Single().Updated.Quantity);
+        Assert.AreEqual("2000", result.UpdatedProducts.Single().Updated.RetailPrice);
+        var fresh = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.IsFalse(fresh.Columns[2].IsExplicitlyIgnored);
+        Assert.AreEqual(0, fresh.EditableRows.Count);
+        Assert.AreEqual("ambiguous", fresh.Columns[2].HeaderSource);
+    }
+
+    private static ProductDetailsRow[] ExistingCup() =>
+        new[] { new ProductDetailsRow { Id = 1, Barcode = "000123", Name = "Tazza", StockQty = 4.5m, UnitPrice = 2000 } };
+
+    [TestMethod]
     public void Analyze_SecondProductNameOnlyNewProduct_UsesSecondNameAsIdentity()
     {
         var table = SupplierTable(
