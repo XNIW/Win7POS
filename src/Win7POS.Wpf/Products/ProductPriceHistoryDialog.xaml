@@ -20,118 +20,125 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <TextBlock Grid.Row="0" Text="{loc:Loc priceHistory.title}" Style="{StaticResource DialogTitleStyle}"/>
-        <ScrollViewer Grid.Row="1" x:Name="HistoryViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
-        <Grid MinWidth="660" MinHeight="570" Height="{Binding ViewportHeight, ElementName=HistoryViewport}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
-        <!-- Card: Barcode, Nome, Prezzi attuali -->
-        <Border Grid.Row="0" Padding="12" Margin="0,0,0,12" Background="#FCFBFE" CornerRadius="10" BorderBrush="#E4DBEF" BorderThickness="1">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="{loc:Loc products.barcode}" FontSize="11" Foreground="Gray"/>
-                    <TextBlock Text="{Binding Barcode}" FontWeight="SemiBold" FontSize="14"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Margin="16,0">
-                    <TextBlock Text="{loc:Loc common.product}" FontSize="11" Foreground="Gray"/>
-                    <TextBlock Text="{Binding ProductName}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal">
-                    <StackPanel Margin="0,0,24,0">
-                        <TextBlock Text="{loc:Loc priceHistory.currentSalePrice}" FontSize="11" Foreground="Gray"/>
-                        <TextBlock Text="{Binding CurrentRetailPrice}" FontWeight="SemiBold" FontSize="14"/>
-                    </StackPanel>
-                    <StackPanel>
-                        <TextBlock Text="{loc:Loc priceHistory.currentPurchasePrice}" FontSize="11" Foreground="Gray"/>
-                        <TextBlock Text="{Binding CurrentPurchasePrice}" FontWeight="SemiBold" FontSize="14"/>
-                    </StackPanel>
-                </StackPanel>
+        <ScrollViewer Grid.Row="1" x:Name="HistoryViewport" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <Grid MinHeight="634" Height="{Binding ViewportHeight, ElementName=HistoryViewport}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <!-- Card: Barcode, Nome, Prezzi attuali -->
+                <Border Grid.Row="0" Padding="12" Margin="0,0,0,12" Background="#FCFBFE" CornerRadius="10" BorderBrush="#E4DBEF" BorderThickness="1">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{loc:Loc products.barcode}" FontSize="11" Foreground="Gray"/>
+                            <TextBlock Text="{Binding Barcode}" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="14"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="16,0">
+                            <TextBlock Text="{loc:Loc common.product}" FontSize="11" Foreground="Gray"/>
+                            <TextBlock Text="{Binding ProductName}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0">
+                            <StackPanel Margin="0,0,24,0">
+                                <TextBlock Text="{loc:Loc priceHistory.currentSalePrice}" FontSize="11" Foreground="Gray"/>
+                                <TextBlock Text="{Binding CurrentRetailPrice}" FontWeight="SemiBold" FontSize="14"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="{loc:Loc priceHistory.currentPurchasePrice}" FontSize="11" Foreground="Gray"/>
+                                <TextBlock Text="{Binding CurrentPurchasePrice}" FontWeight="SemiBold" FontSize="14"/>
+                            </StackPanel>
+                        </WrapPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Azioni: Aggiorna + Nuovo prezzo vendita/acquisto -->
+                <Border Grid.Row="1" Padding="8" Margin="0,0,0,8" Background="#FCFBFE" CornerRadius="8" BorderBrush="#E4DBEF" BorderThickness="1">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                            <TextBlock Text="{loc:Loc priceHistory.newSalePriceClp}" MinHeight="32" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                            <TextBox x:Name="RetailPriceInput" Text="{Binding NewRetailText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditPriceInputs}" MinWidth="120" MinHeight="28" Style="{StaticResource ModernTextBoxStyle}"/>
+                            <TextBlock Text="{Binding NewRetailError}" Foreground="#B42318" FontSize="11" MinHeight="32" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                            <TextBlock Text="{loc:Loc priceHistory.newPurchasePrice}" MinHeight="32" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                            <TextBox x:Name="PurchasePriceInput" Text="{Binding NewPurchaseText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditPriceInputs}" MinWidth="120" MinHeight="28" Style="{StaticResource ModernTextBoxStyle}"/>
+                            <TextBlock Text="{Binding NewPurchaseError}" Foreground="#B42318" FontSize="11" MinHeight="32" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Right" Margin="0,4,0,0">
+                            <Button MinWidth="100" Height="32" VerticalAlignment="Top" Margin="0,0,8,0" Command="{Binding RefreshCommand}" Style="{StaticResource SecondaryButtonStyle}">
+                                <StackPanel Style="{StaticResource IconButtonContent}">
+                                    <Path Data="{StaticResource IconSync}" Style="{StaticResource ButtonIconPathStyle}"/>
+                                    <TextBlock Text="{loc:Loc common.reload}" Margin="8,0,0,0"/>
+                                </StackPanel>
+                            </Button>
+                            <Button MinWidth="120" Height="32" VerticalAlignment="Top" Command="{Binding ApplyNewPricesCommand}" Style="{StaticResource PrimaryButtonStyle}">
+                                <StackPanel Style="{StaticResource IconButtonContent}">
+                                    <Path Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}"/>
+                                    <TextBlock Text="{loc:Loc priceHistory.applyPrices}" Margin="8,0,0,0"/>
+                                </StackPanel>
+                            </Button>
+                        </WrapPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Storico vendita -->
+                <GroupBox Grid.Row="2" Header="{loc:Loc priceHistory.saleHistory}" Margin="0,0,0,8" Padding="8">
+                    <DataGrid ItemsSource="{Binding RetailHistory}" AutoGenerateColumns="False" IsReadOnly="True"
+                              HeadersVisibility="Column" GridLinesVisibility="Horizontal" MinHeight="120">
+                        <DataGrid.RowStyle>
+                            <StaticResource ResourceKey="SelectableDataGridRowStyle"/>
+                        </DataGrid.RowStyle>
+                        <DataGrid.CellStyle>
+                            <StaticResource ResourceKey="SelectableDataGridCellStyle"/>
+                        </DataGrid.CellStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{loc:Loc receipt.dateTime}" Binding="{Binding ChangedAt}" Width="160"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.type}" Binding="{Binding PriceType}" Width="70"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.previousPrice}" Binding="{Binding OldPrice}" Width="120"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.newPrice}" Binding="{Binding NewPrice}" Width="100"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.origin}" Binding="{Binding Source}" Width="120"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </GroupBox>
+
+                <!-- Storico acquisto -->
+                <GroupBox Grid.Row="3" Header="{loc:Loc priceHistory.purchaseHistory}" Margin="0,0,0,8" Padding="8">
+                    <DataGrid ItemsSource="{Binding PurchaseHistory}" AutoGenerateColumns="False" IsReadOnly="True"
+                              HeadersVisibility="Column" GridLinesVisibility="Horizontal" MinHeight="120">
+                        <DataGrid.RowStyle>
+                            <StaticResource ResourceKey="SelectableDataGridRowStyle"/>
+                        </DataGrid.RowStyle>
+                        <DataGrid.CellStyle>
+                            <StaticResource ResourceKey="SelectableDataGridCellStyle"/>
+                        </DataGrid.CellStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{loc:Loc receipt.dateTime}" Binding="{Binding ChangedAt}" Width="160"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.type}" Binding="{Binding PriceType}" Width="70"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.previousPrice}" Binding="{Binding OldPrice}" Width="120"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.newPrice}" Binding="{Binding NewPrice}" Width="100"/>
+                            <DataGridTextColumn Header="{loc:Loc priceHistory.origin}" Binding="{Binding Source}" Width="120"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </GroupBox>
+
             </Grid>
-        </Border>
-
-        <!-- Azioni: Aggiorna + Nuovo prezzo vendita/acquisto -->
-        <Border Grid.Row="1" Padding="8" Margin="0,0,0,8" Background="#FCFBFE" CornerRadius="8" BorderBrush="#E4DBEF" BorderThickness="1">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Button Grid.Column="0" MinWidth="100" Height="32" VerticalAlignment="Top" Margin="0,36,0,0" Command="{Binding RefreshCommand}" Style="{StaticResource SecondaryButtonStyle}">
-                    <StackPanel Style="{StaticResource IconButtonContent}">
-                        <Path Data="{StaticResource IconSync}" Style="{StaticResource ButtonIconPathStyle}"/>
-                        <TextBlock Text="{loc:Loc common.reload}" Margin="8,0,0,0"/>
-                    </StackPanel>
-                </Button>
-                <StackPanel Grid.Column="1" Margin="12,0">
-                    <TextBlock Text="{loc:Loc priceHistory.newSalePriceClp}" MinHeight="32" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                    <TextBox x:Name="RetailPriceInput" Text="{Binding NewRetailText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditPriceInputs}" MinWidth="120" MinHeight="28" Style="{StaticResource ModernTextBoxStyle}"/>
-                    <TextBlock Text="{Binding NewRetailError}" Foreground="#B42318" FontSize="11" MinHeight="32" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
-                <StackPanel Grid.Column="2" Margin="0,0,12,0">
-                    <TextBlock Text="{loc:Loc priceHistory.newPurchasePrice}" MinHeight="32" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                    <TextBox x:Name="PurchasePriceInput" Text="{Binding NewPurchaseText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditPriceInputs}" MinWidth="120" MinHeight="28" Style="{StaticResource ModernTextBoxStyle}"/>
-                    <TextBlock Text="{Binding NewPurchaseError}" Foreground="#B42318" FontSize="11" MinHeight="32" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
-                <Button Grid.Column="3" MinWidth="120" Height="32" VerticalAlignment="Top" Margin="0,36,0,0" Command="{Binding ApplyNewPricesCommand}" Style="{StaticResource PrimaryButtonStyle}">
-                    <StackPanel Style="{StaticResource IconButtonContent}">
-                        <Path Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}"/>
-                        <TextBlock Text="{loc:Loc priceHistory.applyPrices}" Margin="8,0,0,0"/>
-                    </StackPanel>
-                </Button>
-            </Grid>
-        </Border>
-
-        <!-- Storico vendita -->
-        <GroupBox Grid.Row="2" Header="{loc:Loc priceHistory.saleHistory}" Margin="0,0,0,8" Padding="8">
-            <DataGrid ItemsSource="{Binding RetailHistory}" AutoGenerateColumns="False" IsReadOnly="True"
-                      HeadersVisibility="Column" GridLinesVisibility="Horizontal" MinHeight="120">
-                <DataGrid.RowStyle>
-                    <StaticResource ResourceKey="SelectableDataGridRowStyle"/>
-                </DataGrid.RowStyle>
-                <DataGrid.CellStyle>
-                    <StaticResource ResourceKey="SelectableDataGridCellStyle"/>
-                </DataGrid.CellStyle>
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="{loc:Loc receipt.dateTime}" Binding="{Binding ChangedAt}" Width="160"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.type}" Binding="{Binding PriceType}" Width="70"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.previousPrice}" Binding="{Binding OldPrice}" Width="120"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.newPrice}" Binding="{Binding NewPrice}" Width="100"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.origin}" Binding="{Binding Source}" Width="120"/>
-                </DataGrid.Columns>
-            </DataGrid>
-        </GroupBox>
-
-        <!-- Storico acquisto -->
-        <GroupBox Grid.Row="3" Header="{loc:Loc priceHistory.purchaseHistory}" Margin="0,0,0,8" Padding="8">
-            <DataGrid ItemsSource="{Binding PurchaseHistory}" AutoGenerateColumns="False" IsReadOnly="True"
-                      HeadersVisibility="Column" GridLinesVisibility="Horizontal" MinHeight="120">
-                <DataGrid.RowStyle>
-                    <StaticResource ResourceKey="SelectableDataGridRowStyle"/>
-                </DataGrid.RowStyle>
-                <DataGrid.CellStyle>
-                    <StaticResource ResourceKey="SelectableDataGridCellStyle"/>
-                </DataGrid.CellStyle>
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="{loc:Loc receipt.dateTime}" Binding="{Binding ChangedAt}" Width="160"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.type}" Binding="{Binding PriceType}" Width="70"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.previousPrice}" Binding="{Binding OldPrice}" Width="120"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.newPrice}" Binding="{Binding NewPrice}" Width="100"/>
-                    <DataGridTextColumn Header="{loc:Loc priceHistory.origin}" Binding="{Binding Source}" Width="120"/>
-                </DataGrid.Columns>
-            </DataGrid>
-        </GroupBox>
-
-        </Grid>
         </ScrollViewer>
         <DockPanel Grid.Row="2" Margin="{StaticResource DialogFooterMargin}">
             <Button MinWidth="90" HorizontalAlignment="Left" IsEnabled="{Binding CanClose}" IsCancel="True" Click="Close_Click" Style="{StaticResource DialogCancelButtonStyle}">

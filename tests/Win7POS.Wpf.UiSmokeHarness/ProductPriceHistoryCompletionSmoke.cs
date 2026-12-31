@@ -391,6 +391,17 @@ namespace Win7POS.Wpf.UiSmokeHarness
                             root.MaxHeight = Math.Min(bounds.Height / scale, work.Height / scale - 48) - 30;
                             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                             root.UpdateLayout();
+                            if (dialog is ProductPriceHistoryDialog)
+                            {
+                                var controls = Descendants(root).OfType<FrameworkElement>().Where(x =>
+                                    x is TextBox || (x is Button b && ReferenceEquals(b.Command, fixture.Vm.ApplyNewPricesCommand)));
+                                foreach (var control in controls)
+                                {
+                                    var priceBounds = control.TransformToAncestor(root).TransformBounds(new Rect(control.RenderSize));
+                                    Require(priceBounds.Width > 0 && priceBounds.X >= -1 && priceBounds.Right <= root.ActualWidth + 1,
+                                        "history input or action exceeds viewport " + width + "@" + scale);
+                                }
+                            }
                             var footer = cancel.TransformToAncestor(root).TransformBounds(new Rect(cancel.RenderSize));
                             var body = Descendants(root).OfType<ScrollViewer>().FirstOrDefault(x => x.ActualHeight > 0 && x.IsVisible);
                             Require(footer.Width > 0 && footer.Height > 0 && footer.X >= -1 && footer.Y >= -1 &&

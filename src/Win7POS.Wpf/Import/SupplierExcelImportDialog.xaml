@@ -54,7 +54,7 @@
         <TextBlock Grid.Row="0" Text="{loc:Loc supplierExcelImport.title}" Style="{StaticResource DialogTitleStyle}"/>
 
         <ScrollViewer Grid.Row="1" Grid.RowSpan="2" x:Name="WizardViewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Focusable="False">
-        <Grid MinWidth="790" MinHeight="410" Height="{Binding ViewportHeight, ElementName=WizardViewport}">
+        <Grid MinWidth="790" MinHeight="410" Width="{Binding ViewportWidth, ElementName=WizardViewport}" Height="{Binding ViewportHeight, ElementName=WizardViewport}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>

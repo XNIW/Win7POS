@@ -14,7 +14,7 @@
         <local:ImportFeedback x:Key="ImportFeedback"/>
     </UserControl.Resources>
     <ScrollViewer Margin="10" x:Name="CatalogViewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Focusable="False">
-    <Grid MinWidth="580" MinHeight="460" Height="{Binding ViewportHeight, ElementName=CatalogViewport}">
+    <Grid MinWidth="580" MinHeight="460" Width="{Binding ViewportWidth, ElementName=CatalogViewport}" Height="{Binding ViewportHeight, ElementName=CatalogViewport}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
