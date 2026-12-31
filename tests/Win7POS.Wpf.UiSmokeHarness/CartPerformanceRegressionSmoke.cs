@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -28,7 +29,9 @@ namespace Win7POS.Wpf.UiSmokeHarness
 {
     internal static class CartPerformanceRegressionSmoke
     {
-        private static void Require(bool condition, string reason) => FunctionalCompletionSmoke.Require(condition, reason);
+        private static void Require(bool condition, string reason,
+            [CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0) =>
+            FunctionalCompletionSmoke.Require(condition, reason, sourceFile, sourceLine);
 
         internal static async Task<IOperatorSession> CreateQaOperatorAsync()
         {
@@ -52,25 +55,20 @@ namespace Win7POS.Wpf.UiSmokeHarness
             return session;
         }
 
-        internal static async Task WaitAsync(Func<bool> condition, string reason, int milliseconds = 5000)
+        internal static async Task WaitAsync(Func<bool> condition, string reason, int milliseconds = 5000,
+            [CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0)
         {
             var time = Stopwatch.StartNew();
             while (!condition() && time.ElapsedMilliseconds < milliseconds) await Task.Delay(5);
-            Require(condition(), reason);
+            Require(condition(), reason, sourceFile, sourceLine);
         }
 
-        internal static async Task DrainAsync()
+        internal static async Task DrainAsync(string phase = "background", int iteration = 1, ProgressBar indicator = null,
+            [CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0)
         {
             var observation = PerfPhaseDrainObservation.Claim();
-            if (observation == null)
-            {
-                var operation = Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
-                await Task.WhenAny(operation.Task, Task.Delay(3000));
-                if (operation.Status != DispatcherOperationStatus.Completed) { operation.Abort(); throw new InvalidOperationException("Background did not progress"); }
-                return;
-            }
             var dispatcher = Dispatcher.CurrentDispatcher;
-            observation.Enter(dispatcher);
+            observation?.Enter(dispatcher);
             var observedOperation = dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
             var probe = observedOperation.Task;
             var beforeDelay = Stopwatch.GetTimestamp();
@@ -80,12 +78,19 @@ namespace Win7POS.Wpf.UiSmokeHarness
             var beforeDecision = Stopwatch.GetTimestamp();
             var decision = observedOperation.Status;
             var afterDecision = Stopwatch.GetTimestamp();
-            observation.Resumed(winner, probe, delay, decision, beforeDelay, afterDelay, beforeDecision, afterDecision);
+            observation?.Resumed(winner, probe, delay, decision, beforeDelay, afterDelay, beforeDecision, afterDecision);
             if (decision != DispatcherOperationStatus.Completed)
             {
                 var aborted = observedOperation.Abort();
-                observation.AbortReturned(aborted, Stopwatch.GetTimestamp());
-                throw new InvalidOperationException("Background did not progress");
+                observation?.AbortReturned(aborted, Stopwatch.GetTimestamp());
+                // Capture private context only once the decision and abort are over. The public
+                // event carries only the typed caller ID, never the path, phase or exception text.
+                var progress = indicator == null ? "" : indicator.Dispatcher.CheckAccess()
+                    ? $" loaded={indicator.IsLoaded} visible={indicator.IsVisible} indeterminate={indicator.IsIndeterminate}"
+                    : " indicator=other_dispatcher";
+                var detail = $"phase={phase} iteration={iteration} start={beforeDelay} decision={beforeDecision} frequency={Stopwatch.Frequency}" +
+                    $" winner={(winner == probe ? "probe" : "delay")} beforeAbort={decision} aborted={aborted}{progress}";
+                throw new TypedQaDiagnosticWriter.LocatedFailure("Background did not progress", sourceFile, sourceLine, detail);
             }
         }
 
@@ -183,7 +188,7 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                     callbackStart >= accountingStart && callbackEnd > callbackStart && accountingReturn >= callbackEnd && accountedOverhead >= callbackMilliseconds,
                     "public input enqueue/intervening dispatcher work escaped measurement: " + accountedOverhead);
                 phase = "initial visual progress";
-                await DrainAsync();
+                await DrainAsync(phase);
                 var barcode = (TextBox)view.FindName("BarcodeBox");
                 var rows = (ListBox)view.FindName("CartListBox");
                 var grid = (ListBox)view.FindName("CartGridListBox");
@@ -204,9 +209,11 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 phase = "routed scanner input and composition";
                 Require(vm.AcceptsScannerTerminator(ScannerTerminator.Enter) && vm.AcceptsScannerTerminator(ScannerTerminator.Tab), "scanner fixture not applied");
                 var inputRow = vm.CartItems.Single(row => row.Barcode == "PERF0050");
+                var routedIteration = 0;
                 async Task RoutedScanAsync(Key key, bool preview, bool accepted)
                 {
-                    view.RestoreScannerFocus(); await DrainAsync();
+                    phase = "routed scanner focus";
+                    view.RestoreScannerFocus(); await DrainAsync(phase, ++routedIteration);
                     Require(barcode.IsKeyboardFocused, "routed scanner needs actual barcode focus");
                     barcode.Text = "PERF0050";
                     barcode.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
@@ -219,7 +226,8 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                         if (preview) { args.RoutedEvent = Keyboard.KeyDownEvent; barcode.RaiseEvent(args); }
                     }).Task;
                     if (accepted) await WaitAsync(() => !vm.IsBusy && inputRow.Quantity == expectedQuantity, "routed scanner lost input");
-                    await DrainAsync();
+                    phase = "routed scanner result";
+                    await DrainAsync(phase, routedIteration);
                     Require(!vm.IsBusy && inputRow.Quantity == expectedQuantity && barcode.IsKeyboardFocused, "routed scanner duplicated input or lost focus");
                     Require(accepted ? vm.BarcodeInput == "" && ReferenceEquals(vm.SelectedCartItem, inputRow) : vm.BarcodeInput == "PERF0050",
                         "routed scanner input/selection changed unexpectedly");
@@ -260,6 +268,8 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 Require(rows.Items.Count == 500 && rows.IsMeasureValid && rows.IsArrangeValid &&
                     Descendants(rows).OfType<ListBoxItem>().Any(), "qualification fixture started without rendered rows");
                 var measuredCardHeights = new System.Collections.Generic.HashSet<double>();
+                var modeIteration = 0;
+                var scrollIteration = 0;
                 foreach (var width in new[] { 1024d, 1440d, 800d, 1024d })
                 {
                     host.Width = width;
@@ -267,7 +277,8 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                     {
                         await vm.SetCartViewModeAsync(mode);
                         view.UpdateLayout();
-                        await DrainAsync();
+                        phase = "mode " + mode + " width=" + width;
+                        await DrainAsync(phase, ++modeIteration);
                         var active = mode == CartViewMode.Grid ? grid : rows;
                         foreach (var index in new[] { 499, 0, 250, 499 })
                         {
@@ -275,7 +286,7 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                             vm.SelectedCartItem = vm.CartItems[index];
                             active.ScrollIntoView(active.SelectedItem);
                             view.UpdateLayout();
-                            await DrainAsync();
+                            await DrainAsync(phase, ++scrollIteration);
                             view.UpdateLayout();
                             var container = active.ItemContainerGenerator.ContainerFromIndex(index) as FrameworkElement;
                             Require(container != null, "selected item was not realized");
@@ -302,18 +313,19 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 vm.BarcodeInput = recycledRow.Barcode;
                 vm.AddBarcodeCommand.Execute(null);
                 await WaitAsync(() => !vm.IsBusy && recycledRow.Quantity == recycledQuantity, "public scan after recycling lost quantity");
-                await DrainAsync(); view.UpdateLayout();
+                await DrainAsync(phase); view.UpdateLayout();
                 Require(ReferenceEquals(vm.CartItems[250], recycledRow) && ReferenceEquals(vm.SelectedCartItem, recycledRow), "scan after recycling changed identity or selection");
                 phase = "image binding after container recycling";
                 await vm.SetCartViewModeAsync(CartViewMode.Grid);
                 await WaitAsync(() => vm.CartItems.All(row => row.ProductImage != null), "cart image metadata did not settle");
                 var previousCards = new System.Collections.Generic.Dictionary<ListBoxItem, string>();
                 var recycledImages = 0;
+                var imageIteration = 0;
                 foreach (var index in new[] { 0, 499, 250, 0 })
                 {
                     vm.SelectedCartItem = vm.CartItems[index];
                     grid.ScrollIntoView(grid.SelectedItem);
-                    view.UpdateLayout(); await DrainAsync(); view.UpdateLayout();
+                    view.UpdateLayout(); await DrainAsync(phase, ++imageIteration); view.UpdateLayout();
                     foreach (var item in Descendants(grid).OfType<ListBoxItem>())
                     {
                         var rowIndex = grid.ItemContainerGenerator.IndexFromContainer(item);
@@ -346,26 +358,26 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 vm.BarcodeInput = "PERF0500";
                 vm.AddBarcodeCommand.Execute(null);
                 await WaitAsync(() => !vm.IsBusy && vm.CartItems.Count == 500, "last public product scan failed");
-                await DrainAsync(); view.UpdateLayout();
+                await DrainAsync(phase); view.UpdateLayout();
                 Require(vm.SelectedCartItem.Barcode == "PERF0500" && grid.IsAncestorOf((DependencyObject)grid.ItemContainerGenerator.ContainerFromItem(vm.SelectedCartItem)), "last added card detached");
                 session.ReplaceWithLines(new RestoredLine[0]);
                 vm.ApplyDiscountSnapshot(await service.GetSnapshotAsync());
-                await DrainAsync(); view.UpdateLayout();
+                await DrainAsync(phase); view.UpdateLayout();
                 Require(grid.Items.Count == 0 && !Descendants(grid).OfType<ListBoxItem>().Any(), "empty grid retained cards");
                 vm.BarcodeInput = "PERF0500";
                 vm.AddBarcodeCommand.Execute(null);
                 await WaitAsync(() => !vm.IsBusy && vm.CartItems.Count == 1, "scan after clearing failed");
-                await DrainAsync(); view.UpdateLayout();
+                await DrainAsync(phase); view.UpdateLayout();
                 Require(grid.IsAncestorOf((DependencyObject)grid.ItemContainerGenerator.ContainerFromIndex(0)), "new card after empty grid detached");
                 phase = "small focus rectangle in tall card";
-                host.Height = 360; view.UpdateLayout(); await DrainAsync();
+                host.Height = 360; view.UpdateLayout(); await DrainAsync(phase);
                 var panel = Descendants(grid).OfType<VirtualizingCartWrapPanel>().Single();
                 var card = (FrameworkElement)grid.ItemContainerGenerator.ContainerFromIndex(0);
                 Require(panel.ViewportHeight > 0 && panel.ViewportHeight < card.ActualHeight, "short viewport fixture missing");
                 panel.SetVerticalOffset(0); view.UpdateLayout();
                 panel.MakeVisible(card, new Rect(0, 0, 50, 20));
                 Require(panel.VerticalOffset == 0, "bringing card top into view scrolled it away");
-                host.Height = 768; view.UpdateLayout(); await DrainAsync();
+                host.Height = 768; view.UpdateLayout(); await DrainAsync(phase);
                 // Actual template indicators must stop while hidden and restart
                 // when visible/loading, including an ancestor becoming collapsed.
                 var imageModel = new ProductImageDisplayViewModel();
@@ -374,16 +386,16 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 var imageHost = new Window { Content = image, Width = 200, Height = 160, Owner = host, ShowInTaskbar = false };
                 try
                 {
-                    imageHost.Show(); imageModel.SetLoading(); imageHost.UpdateLayout(); await DrainAsync();
+                    imageHost.Show(); imageModel.SetLoading(); imageHost.UpdateLayout(); await DrainAsync(phase);
                     var progress = Descendants(image).OfType<ProgressBar>().Single();
                     Require(progress.IsVisible && progress.IsIndeterminate, "visible loading indicator stopped");
-                    image.Visibility = Visibility.Collapsed; imageHost.UpdateLayout(); await DrainAsync();
+                    image.Visibility = Visibility.Collapsed; imageHost.UpdateLayout(); await DrainAsync(phase);
                     Require(!progress.IsIndeterminate, "hidden loading indicator animates");
-                    image.Visibility = Visibility.Visible; imageModel.SetNoImage(); imageHost.UpdateLayout(); await DrainAsync();
+                    image.Visibility = Visibility.Visible; imageModel.SetNoImage(); imageHost.UpdateLayout(); await DrainAsync(phase);
                     Require(!progress.IsIndeterminate, "completed image indicator animates");
                 }
                 finally { imageHost.Close(); }
-                phase = "image editor indicator lifecycle";
+                phase = "image editor idle";
                 var editorModel = new ProductEditViewModel(ProductEditMode.Edit,
                     new ProductDetailsRow { Id = 1, Barcode = "P00000001", Name = "Synthetic indicator lifecycle", UnitPrice = 1 },
                     ProductsWorkflowService.CreateDefault());
@@ -391,27 +403,28 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 var editorProgress = (ProgressBar)editorHost.FindName("ImageUploadProgress");
                 try
                 {
-                    editorHost.Show(); editorHost.UpdateLayout(); await DrainAsync();
+                    editorHost.Show(); editorHost.UpdateLayout(); await DrainAsync("image editor idle", indicator: editorProgress);
                     Require(!editorProgress.IsVisible && !editorProgress.IsIndeterminate, "idle image editor keeps animating");
                     // Exercise the actual control/template's public visibility
                     // lifecycle without starting an upload or changing VM internals.
                     editorProgress.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Visible);
-                    editorHost.UpdateLayout(); await DrainAsync();
+                    editorHost.UpdateLayout(); await DrainAsync("image editor active", indicator: editorProgress);
                     Require(editorProgress.IsVisible && editorProgress.IsIndeterminate, "visible image progress did not start");
                     var parent = (FrameworkElement)editorProgress.Parent;
-                    parent.Visibility = Visibility.Collapsed; await DrainAsync();
+                    parent.Visibility = Visibility.Collapsed; await DrainAsync("image editor ancestor hidden", indicator: editorProgress);
                     Require(!editorProgress.IsIndeterminate, "hidden image editor ancestor keeps animating");
                     parent.Visibility = Visibility.Visible; editorHost.UpdateLayout();
-                    using (PerfPhaseDrainObservation.Arm(editorHost)) { await DrainAsync(); }
+                    using (PerfPhaseDrainObservation.Arm(editorHost)) { await DrainAsync("image editor ancestor visible", indicator: editorProgress); }
                     Require(editorProgress.IsIndeterminate, "image progress did not restart");
-                    editorProgress.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Collapsed); await DrainAsync();
+                    editorProgress.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Collapsed); await DrainAsync("image editor completed", indicator: editorProgress);
                     Require(!editorProgress.IsIndeterminate, "completed image progress keeps animating");
-                    editorProgress.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Visible); await DrainAsync();
-                    editorHost.Close(); await DrainAsync();
+                    editorProgress.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Visible); await DrainAsync("image editor restarted", indicator: editorProgress);
+                    editorHost.Close(); await DrainAsync("image editor closed", indicator: editorProgress);
                     Require(!editorProgress.IsIndeterminate, "closed image editor keeps animating");
                 }
                 finally { editorHost.Close(); }
-                host.Activate(); await DrainAsync();
+                phase = "reactivate cart";
+                host.Activate(); await DrainAsync(phase);
                 phase = "bounded observer synchronous completion ordering";
                 var dispatcher = Dispatcher.CurrentDispatcher;
                 BoundedDispatcherObservation.VerifyControlledEvents(dispatcher);
@@ -437,14 +450,15 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 try { for (var i = 0; i < 250; i++) view.RestoreScannerFocus(); }
                 finally { Dispatcher.CurrentDispatcher.Hooks.OperationPosted -= posted; }
                 Require(focusPosted <= 1, "focus requests not coalesced: " + focusPosted);
-                await DrainAsync();
+                await DrainAsync(phase);
                 Require(barcode.IsKeyboardFocusWithin, "scanner focus missing; hostActive=" + host.IsActive + "; hostVisible=" + host.IsVisible + "; viewLoaded=" + view.IsLoaded);
                 var editorText = new TextBox();
                 var editor = new Window { Content = editorText, Width = 300, Height = 150, Owner = host, ShowInTaskbar = false };
                 try
                 {
                     editor.Show(); editorText.Focus();
-                    view.RestoreScannerFocus(); await DrainAsync();
+                    phase = "editor focus";
+                    view.RestoreScannerFocus(); await DrainAsync(phase);
                     Require(editorText.IsKeyboardFocusWithin, "scanner stole focus from an active editor");
                     var composition = new TextComposition(InputManager.Current, editorText, "中文 café áéí", TextCompositionAutoComplete.Off);
                     TextCompositionManager.StartComposition(composition);
@@ -452,7 +466,8 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                     Require(editorText.Text.Contains("中文 café áéí"), "Unicode composition lost text");
                 }
                 finally { editor.Close(); }
-                view.RestoreScannerFocus(); host.Close(); await DrainAsync();
+                phase = "closed cart focus";
+                view.RestoreScannerFocus(); host.Close(); await DrainAsync(phase);
                 Require(!barcode.IsKeyboardFocusWithin, "closed view retained keyboard focus");
             }
             catch (Exception error)
@@ -472,7 +487,7 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
             var service = (PosWorkflowService)typeof(PosViewModel).GetField("_service", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(vm);
             var factory = new SqliteConnectionFactory(PosDbOptions.Default());
             await vm.SetCartViewModeAsync(CartViewMode.Rows);
-            await DrainAsync();
+            await DrainAsync("cart mode before writer");
             var dispatcher = Dispatcher.CurrentDispatcher;
             var callerThread = Thread.CurrentThread.ManagedThreadId;
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -525,7 +540,7 @@ INSERT INTO product_meta(barcode,stock_qty) SELECT barcode,10000 FROM products W
                 var cartCompletedTick = Stopwatch.GetTimestamp();
                 await Task.WhenAll(saves);
                 await writer;
-                await DrainAsync();
+                await DrainAsync("cart mode after writer");
                 var state = observer.Snapshot();
                 var progressed = markerTick < Interlocked.Read(ref releasedTick);
                 var cartProgressed = cartCompletedTick < Interlocked.Read(ref releasedTick);
