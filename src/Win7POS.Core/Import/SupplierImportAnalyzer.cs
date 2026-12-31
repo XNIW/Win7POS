@@ -243,7 +243,7 @@ namespace Win7POS.Core.Import
 
             foreach (var column in columns.Where(c => c.HeaderSource == "ambiguous"))
             {
-                var roles = ExactHeaders[NormalizeHeader(column.OriginalHeader)];
+                var roles = ExactHeaders[HeaderLabel(column.OriginalHeader)];
                 result.Errors.Add(new SupplierImportError("supplier_import_ambiguous_role|" +
                     string.Join(" / ", roles) + "|" + (column.ColumnIndex + 1).ToString(CultureInfo.InvariantCulture),
                     result.HeaderRowNumber, string.Empty));
@@ -958,9 +958,22 @@ namespace Win7POS.Core.Import
             return row;
         }
 
+        private static string HeaderLabel(string rawHeader)
+        {
+            var label = NormalizeHeader(rawHeader);
+            // The currency qualifier belongs to the whole price label, not to the word "precio".
+            if (label.EndsWith("clp", StringComparison.Ordinal))
+            {
+                var field = label.Substring(0, label.Length - 3);
+                if (ExactHeaders.TryGetValue(field, out var keys) &&
+                    keys.Any(key => key.EndsWith("Price", StringComparison.Ordinal))) return field;
+            }
+            return label;
+        }
+
         private static string CanonicalHeaderKey(string rawHeader)
         {
-            if (ExactHeaders.TryGetValue(NormalizeHeader(rawHeader), out var exact)) return exact[0];
+            if (ExactHeaders.TryGetValue(HeaderLabel(rawHeader), out var exact)) return exact[0];
             var fragments = NormalizedHeaderFragments(rawHeader);
             if (fragments.Count == 0) return string.Empty;
             foreach (var key in HeaderAliasOrder)
@@ -1022,7 +1035,7 @@ namespace Win7POS.Core.Import
 
             if (hasHeader)
             {
-                var labels = columns.Select(c => NormalizeHeader(c.OriginalHeader)).ToArray();
+                var labels = columns.Select(c => HeaderLabel(c.OriginalHeader)).ToArray();
                 var keys = columns.Select(c => CanonicalHeaderKey(c.OriginalHeader)).ToArray();
                 for (var index = 0; index < labels.Length; index++)
                 {
@@ -1033,9 +1046,10 @@ namespace Win7POS.Core.Import
                     columns[index].HeaderSource = "ambiguous";
                     used.Add(index);
                 }
-                // Stock alone keeps the legacy quantity mapping. Alongside a delivery it is a count.
-                if (Enumerable.Range(0, keys.Length).Any(i =>
-                    keys[i] == AndroidImportKeys.Quantity && !InventoryLabels.Contains(labels[i])))
+                // Keep the legacy mapping for Stock alone. With another quantity, treat it
+                // as a count so two competing absolute columns require an explicit choice.
+                if (keys.Contains(AndroidImportKeys.RealQuantity) || Enumerable.Range(0, keys.Length)
+                    .Any(i => keys[i] == AndroidImportKeys.Quantity && !InventoryLabels.Contains(labels[i])))
                 {
                     for (var i = 0; i < keys.Length; i++)
                         if (InventoryLabels.Contains(labels[i])) keys[i] = AndroidImportKeys.RealQuantity;
@@ -2005,6 +2019,8 @@ namespace Win7POS.Core.Import
                 var column = columns.FirstOrDefault(c => c.ColumnIndex == pair.Key);
                 if (column == null) continue;
                 var key = (pair.Value ?? string.Empty).Trim();
+                // The wizard sends all columns, including unchanged generated placeholders.
+                if (column.HeaderSource == "generated" && key == column.CanonicalKey) continue;
                 column.CanonicalKey = CanonicalKeys.Contains(key) ? key : string.Empty;
                 column.HeaderSource = string.IsNullOrEmpty(column.CanonicalKey) ? "unknown" : "manual";
                 column.Confidence = string.IsNullOrEmpty(column.CanonicalKey) ? "low" : "high";

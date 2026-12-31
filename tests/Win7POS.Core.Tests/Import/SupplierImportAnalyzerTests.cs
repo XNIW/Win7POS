@@ -103,6 +103,41 @@ public sealed class SupplierImportAnalyzerTests
         Assert.AreEqual(expected, analysis.UpdatedProducts.Single().Updated.Quantity);
     }
 
+    [TestMethod]
+    public void SupplierHeaders_CountAndStockAreTwoAbsoluteTargets()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "Stock", "Cantidad contada" },
+            new[] { "000123", "Tazza", "9", "2" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, result.EditableRows.Count);
+        StringAssert.Contains(result.Errors.Single().Message, "3, 4");
+    }
+
+    [TestMethod]
+    public void SupplierHeaders_WholePriceLabelsSurviveCurrencySuffixes()
+    {
+        var table = SupplierTable(
+            new[] { "Barcode", "Name", "Precio de venta (CLP)", "Precio con descuento (CLP)", "Precio de compra (CLP)" },
+            new[] { "000123", "Tazza", "2300", "1500", "1200" });
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.AreEqual("2300", result.EditableRows.Single().RetailPrice);
+        Assert.AreEqual("1200", result.EditableRows.Single().PurchasePrice);
+    }
+
+    [TestMethod]
+    public void SupplierHeaders_WizardOverrideDoesNotCompeteWithGeneratedCost()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "售价", "Cantidad" },
+            new[] { "000123", "Tazza", "1200", "2" });
+        var blocked = SupplierImportAnalyzer.Analyze(table, ExistingCup());
+        var mapping = blocked.Columns.ToDictionary(c => c.ColumnIndex, c => c.IsEnabled ? c.CanonicalKey : "");
+        mapping[2] = AndroidImportKeys.PurchasePrice;
+        var result = SupplierImportAnalyzer.Analyze(table, ExistingCup(), mapping);
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.AreEqual("1200", result.EditableRows.Single().PurchasePrice);
+    }
+
     private static ProductDetailsRow[] ExistingCup() =>
         new[] { new ProductDetailsRow { Id = 1, Barcode = "000123", Name = "Tazza", StockQty = 4.5m, UnitPrice = 2000 } };
 
