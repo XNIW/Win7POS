@@ -682,6 +682,18 @@ namespace Win7POS.Data.Online
             return builder.ToString();
         }
 
+        // Only for immutable, idempotent outbox requests. Do not infer an outage from an
+        // application rejection in a successful response or from a status code alone.
+        public static bool IsTransientOutboxOutage<T>(PosOnlineResult<T> result) where T : class
+        {
+            if (result == null || result.Success || result.Denied || !result.Retryable) return false;
+            if (result.Code == "dns")
+                return !result.RequestReachedServer && !result.HttpStatus.HasValue;
+            if (result.Code != "http_5xx" || !result.RequestReachedServer) return false;
+            return result.HttpStatus == 500 || result.HttpStatus == 502 ||
+                result.HttpStatus == 503 || result.HttpStatus == 504;
+        }
+
         private static string GetHttpFailureCode(int httpStatus)
         {
             switch (httpStatus)

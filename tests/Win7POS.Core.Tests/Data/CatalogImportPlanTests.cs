@@ -404,6 +404,86 @@ UPDATE catalog_import_recovery SET delivery_known=0,dispatch_count=1 WHERE origi
         Assert.AreEqual(entry.PayloadJson,final.ExecuteScalar<string>("SELECT payload_json FROM catalog_import_outbox"));
     }
 
+    [TestMethod]
+    [DataRow("dns", "retry")]
+    [DataRow("http_5xx", "retry")]
+    [DataRow("validation_failed", "failed_blocked")]
+    [DataRow("unknown_remote", "failed_blocked")]
+    [DataRow("auth_denied", "retry")]
+    public async Task ArchivedImport_TwelfthAttemptUsesTransportEvidence(string fault, string expected)
+    {
+        using var db = new PlanFixture();
+        var applier = new SupplierExcelImportApplier(db.Factory);
+        var preview = await applier.BuildPreviewAsync(Rows(1));
+        var entry = CatalogImportOutboxPayloadBuilder.BuildSupplierExcelEntry(preview, "pending.xlsx", "test");
+        var result = await applier.ApplyAsync(preview, new SupplierExcelImportApplyOptions { CatalogImportOutboxEntry = entry });
+        Assert.AreEqual(0, result.Errors);
+        using var conn = db.Factory.Open();
+        conn.Execute("UPDATE catalog_import_outbox SET attempt_count=11");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1000;
+        var options = new PosAdminWebOptions(new Uri("http://127.0.0.1:5101/"));
+        var calls = 0;
+        Task<OutboxDrainResult> RestartAsync() =>
+            new CatalogImportSyncService(new CatalogImportOutboxRepository(db.Factory),
+                config => new PosAdminWebClient(config, new OutageHandler(fault, () => calls++)), () => now)
+                .SyncPendingAsync(options, Trusted(), CancellationToken.None);
+        var drain = await RestartAsync();
+        Assert.AreEqual(1, calls);
+        Assert.AreEqual(fault == "auth_denied", drain.AuthenticationDenied);
+        Assert.AreEqual(fault, conn.ExecuteScalar<string>("SELECT last_error_code FROM catalog_import_outbox"));
+        Assert.AreEqual(expected, conn.ExecuteScalar<string>("SELECT status FROM catalog_import_outbox"), fault);
+        Assert.AreEqual(12, conn.ExecuteScalar<int>("SELECT attempt_count FROM catalog_import_outbox"));
+        Assert.AreEqual(0, (await RestartAsync()).Attempted);
+        if (fault == "dns" || fault == "http_5xx")
+        {
+            now += 900000;
+            Assert.AreEqual(1, (await RestartAsync()).Attempted);
+            Assert.AreEqual(2, calls);
+            Assert.AreEqual("retry", conn.ExecuteScalar<string>("SELECT status FROM catalog_import_outbox"));
+        }
+        Assert.AreEqual(entry.IdempotencyKey, conn.ExecuteScalar<string>("SELECT idempotency_key FROM catalog_import_outbox"));
+        Assert.AreEqual(entry.PayloadHash, conn.ExecuteScalar<string>("SELECT payload_hash FROM catalog_import_outbox"));
+        Assert.AreEqual(entry.PayloadJson, conn.ExecuteScalar<string>("SELECT payload_json FROM catalog_import_outbox"));
+    }
+
+    [TestMethod]
+    public void OutageRequiresRetryableTransportEvidenceRatherThanAnApplicationCode()
+    {
+        foreach (var status in new[] { 500, 502, 503, 504 })
+        {
+            var retryable = PosOnlineResult<PosCatalogImportResponse>.Failure("http_5xx", "", false,
+                httpStatus: status, requestReachedServer: true, retryable: true);
+            Assert.IsTrue(PosAdminWebClient.IsTransientOutboxOutage(retryable));
+        }
+        foreach (var failure in new[]
+        {
+            PosOnlineResult<PosCatalogImportResponse>.Ok(new PosCatalogImportResponse { Ok = false, Code = "dns" }),
+            PosOnlineResult<PosCatalogImportResponse>.Failure("dns", "", false, httpStatus: 503, requestReachedServer: true, retryable: true),
+            PosOnlineResult<PosCatalogImportResponse>.Failure("http_5xx", "", false, httpStatus: 501, requestReachedServer: true, retryable: true),
+            PosOnlineResult<PosCatalogImportResponse>.Failure("http_5xx", "", true, httpStatus: 503, requestReachedServer: true, retryable: true),
+            PosOnlineResult<PosCatalogImportResponse>.Failure("validation_failed", "", false, httpStatus: 503, requestReachedServer: true, retryable: true),
+            PosOnlineResult<PosCatalogImportResponse>.Failure("tls", "", false, retryable: true)
+        })
+            Assert.IsFalse(PosAdminWebClient.IsTransientOutboxOutage(failure), failure.Code);
+    }
+
+    private sealed class OutageHandler(string fault, Action onSend) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            onSend();
+            if (fault == "dns")
+                throw new HttpRequestException("synthetic", new System.Net.WebException("synthetic",
+                    System.Net.WebExceptionStatus.NameResolutionFailure));
+            return Task.FromResult(new HttpResponseMessage(fault == "auth_denied" ?
+                System.Net.HttpStatusCode.Unauthorized : System.Net.HttpStatusCode.ServiceUnavailable)
+            {
+                Content = new StringContent(fault == "http_5xx" ? "{}" : "{\"code\":\"" + fault + "\"}",
+                    Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private sealed class BodyCaptureHandler : HttpMessageHandler
     {
         internal byte[]? Body { get; private set; }

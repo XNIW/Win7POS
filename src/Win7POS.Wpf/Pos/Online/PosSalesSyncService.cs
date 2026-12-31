@@ -473,6 +473,7 @@ namespace Win7POS.Wpf.Pos.Online
                     preparedAttempt,
                     run,
                     failureKind,
+                    allowPermanentBlock: !PosAdminWebClient.IsTransientOutboxOutage(result),
                     fence: fence).ConfigureAwait(false);
                 _logger.LogWarning(
                     "Sales sync response failure: category=sales.sync syncAttemptId=" + SafeId(syncAttemptId) +
