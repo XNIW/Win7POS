@@ -331,6 +331,7 @@ namespace Win7POS.Wpf.Import
                     HasItemNumberSource = row.HasItemNumberSource, HasProductNameSource = row.HasProductNameSource,
                     HasSecondProductNameSource = row.HasSecondProductNameSource, HasPurchasePriceSource = row.HasPurchasePriceSource,
                     HasRetailPriceSource = row.HasRetailPriceSource, HasQuantitySource = row.HasQuantitySource,
+                    IsDeliveryQuantity = row.IsDeliveryQuantity,
                     HasSupplierSource = row.HasSupplierSource, HasCategorySource = row.HasCategorySource,
                     RetailPriceMissingButPurchasePresent = row.RetailPriceMissingButPurchasePresent
                 }).ToList();

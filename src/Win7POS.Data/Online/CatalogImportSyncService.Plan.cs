@@ -68,7 +68,7 @@ namespace Win7POS.Data.Online
                 CatalogImportOutboxRepository.EnsureRecoveryAckComplete(request,ack,true);
             }
             ack.ServerRequestId=response.ServerRequestId;
-            if(await _outbox.MarkAckedAsync(item.Id,ack,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),attempt,fence).ConfigureAwait(false)) run.Acked++;
+            if(await _outbox.MarkAckedAsync(item.Id,ack,_nowMs(),attempt,fence).ConfigureAwait(false)) run.Acked++;
             else run.SetFailureIfNone(SyncFailureKind.ConcurrentDrain,"catalog_import_ack_cas_lost");
             return false;
         }

@@ -21,6 +21,8 @@ namespace Win7POS.Wpf.Pos.Online
         private const string LastSalesSyncSettingKey = "pos.sales_sync.last_success_at";
         private int _syncInFlight;
 
+        private readonly Func<PosAdminWebOptions, PosAdminWebClient> _createClient;
+        private readonly Func<long> _nowMs;
         private readonly SqliteConnectionFactory _factory;
         private readonly FileLogger _logger;
         private readonly SaleRepository _sales;
@@ -39,8 +41,11 @@ namespace Win7POS.Wpf.Pos.Online
             SqliteConnectionFactory factory,
             SaleRepository sales,
             PosTrustedDeviceStore store,
-            FileLogger logger)
+            FileLogger logger,
+            Func<PosAdminWebOptions, PosAdminWebClient> createClient = null, Func<long> nowMs = null)
         {
+            _createClient = createClient ?? (options => new PosAdminWebClient(options));
+            _nowMs = nowMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
             _sales = sales ?? throw new ArgumentNullException(nameof(sales));
             _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -106,7 +111,7 @@ namespace Win7POS.Wpf.Pos.Online
                     return await CompleteAsync(run).ConfigureAwait(false);
                 }
 
-                var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                var nowMs = _nowMs();
                 var pending = await _sales
                     .GetPendingSalesSyncOutboxAsync(MaxOutboxItemsPerRun, nowMs)
                     .ConfigureAwait(false);
@@ -116,7 +121,7 @@ namespace Win7POS.Wpf.Pos.Online
                     return await CompleteAsync(run).ConfigureAwait(false);
                 }
 
-                using (var client = new PosAdminWebClient(options))
+                using (var client = _createClient(options))
                 {
                     foreach (var item in pending)
                     {
@@ -126,7 +131,7 @@ namespace Win7POS.Wpf.Pos.Online
 
                         try
                         {
-                            var claimAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                            var claimAt = _nowMs();
                             var claimToken = generation == null
                                 ? null
                                 : OnlineSyncAttemptFence.CreateClaimToken();
@@ -324,7 +329,7 @@ namespace Win7POS.Wpf.Pos.Online
                             {
                                 try
                                 {
-                                    var releaseAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                                    var releaseAt = _nowMs();
                                     await _sales.ReleaseSalesSyncAttemptAsync(
                                         item.Id,
                                         item.SaleId,
@@ -447,7 +452,7 @@ namespace Win7POS.Wpf.Pos.Online
                     await MarkBlockedAsync(
                         item,
                         responseCode,
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        _nowMs(),
                         preparedAttempt,
                         run,
                         SyncFailureKind.PermanentRemote,
@@ -470,7 +475,7 @@ namespace Win7POS.Wpf.Pos.Online
                     failureKind,
                     fence: fence).ConfigureAwait(false);
                 _logger.LogWarning(
-                    "Sales sync retry scheduled: category=sales.sync syncAttemptId=" + SafeId(syncAttemptId) +
+                    "Sales sync response failure: category=sales.sync syncAttemptId=" + SafeId(syncAttemptId) +
                     " clientSaleId=" + SafeId(item.ClientSaleId) +
                     " code=" + responseCode +
                     " serverRequestId=" + SafeId(result.ServerRequestId));
@@ -507,7 +512,7 @@ namespace Win7POS.Wpf.Pos.Online
                     await MarkBlockedAsync(
                         item,
                         ackCode,
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        _nowMs(),
                         preparedAttempt,
                         run,
                         SyncFailureKind.PermanentRemote,
@@ -542,7 +547,7 @@ namespace Win7POS.Wpf.Pos.Online
                 await MarkBlockedAsync(
                     item,
                     "client_batch_mismatch",
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    _nowMs(),
                     preparedAttempt,
                     run,
                     SyncFailureKind.PermanentRemote,
@@ -559,7 +564,7 @@ namespace Win7POS.Wpf.Pos.Online
                 await MarkBlockedAsync(
                     item,
                     "response_shop_metadata_invalid",
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    _nowMs(),
                     preparedAttempt,
                     run,
                     SyncFailureKind.PermanentRemote,
@@ -580,7 +585,7 @@ namespace Win7POS.Wpf.Pos.Online
                 await MarkBlockedAsync(
                     item,
                     "response_shop_mismatch",
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    _nowMs(),
                     preparedAttempt,
                     run,
                     SyncFailureKind.PermanentRemote,
@@ -588,7 +593,7 @@ namespace Win7POS.Wpf.Pos.Online
                 return false;
             }
 
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var nowMs = _nowMs();
             var acked = await _sales.MarkSalesSyncAckedAsync(
                 item.Id,
                 item.SaleId,
@@ -669,9 +674,12 @@ namespace Win7POS.Wpf.Pos.Online
             bool allowPermanentBlock = true,
             OnlineSyncAttemptFence fence = null)
         {
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var attempts = Math.Max(1, preparedAttempt);
-            if (allowPermanentBlock && attempts >= MaxAttemptsBeforeBlocked)
+            var nowMs = _nowMs();
+            var attempts = Math.Max(1L, preparedAttempt);
+            // A transport failure may follow a remote commit. Retry the immutable
+            // operation with its original idempotency key, even after a long outage.
+            var transport = failureKind == SyncFailureKind.Timeout || failureKind == SyncFailureKind.Network;
+            if (allowPermanentBlock && !transport && attempts >= MaxAttemptsBeforeBlocked)
             {
                 return await MarkBlockedAsync(
                     item,
@@ -715,7 +723,7 @@ namespace Win7POS.Wpf.Pos.Online
             SalesDrainAccumulator run,
             OnlineSyncAttemptFence fence)
         {
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var nowMs = _nowMs();
             var transitioned = await _sales.DeferSalesSyncDependencyAsync(
                 item.Id,
                 item.SaleId,
@@ -777,7 +785,7 @@ namespace Win7POS.Wpf.Pos.Online
         private async Task<OutboxDrainResult> CompleteAsync(SalesDrainAccumulator run)
         {
             var state = await _sales.GetSalesSyncDrainStateAsync(
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).ConfigureAwait(false);
+                _nowMs()).ConfigureAwait(false);
             return new OutboxDrainResult(
                 run.Attempted,
                 run.Acked,

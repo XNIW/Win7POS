@@ -48,6 +48,7 @@ namespace Win7POS.Wpf.Pos.Online
         private const int CatalogPullPageLimit = 1000;
         private const int MaxBackgroundCatalogPullPages = 8;
 
+        private readonly Func<PosAdminWebOptions, PosAdminWebClient> _createClient;
         private readonly SqliteConnectionFactory _factory;
         private readonly FileLogger _logger;
         private readonly PosTrustedDeviceStore _store;
@@ -62,8 +63,10 @@ namespace Win7POS.Wpf.Pos.Online
             SqliteConnectionFactory factory,
             PosTrustedDeviceStore store,
             FileLogger logger,
-            OnlineSyncGeneration diagnosticGeneration = null)
+            OnlineSyncGeneration diagnosticGeneration = null,
+            Func<PosAdminWebOptions, PosAdminWebClient> createClient = null)
         {
+            _createClient = createClient ?? (options => new PosAdminWebClient(options));
             _factory = factory ?? throw new ArgumentNullException(nameof(factory));
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -350,7 +353,7 @@ namespace Win7POS.Wpf.Pos.Online
                         : BootstrapStatusUpdating)
                     .ConfigureAwait(false);
 
-                using (var client = new PosAdminWebClient(options))
+                using (var client = _createClient(options))
                 {
                     var catalogBatchRepository = new RemoteCatalogBatchRepository(_factory);
                     using var catalogApplyRun = catalogBatchRepository.CreateRunContext();

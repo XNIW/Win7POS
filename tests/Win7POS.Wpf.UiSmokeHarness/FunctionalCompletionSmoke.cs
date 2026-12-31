@@ -102,6 +102,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     Require(button.IsEnabled && vm.StockQtyInt == 2.345m, "valid fractional stock did not enable save");
                 }
                 button.Command = null;
+                await OfflineRecoverySmoke.RunAsync();
             });
             await CheckAsync(results, "F07_settings_rollback", async () =>
             {

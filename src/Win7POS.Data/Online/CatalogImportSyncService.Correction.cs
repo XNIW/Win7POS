@@ -56,7 +56,7 @@ namespace Win7POS.Data.Online
                 return false;
             }
             ack.ServerRequestId=response.ServerRequestId;
-            if (await _outbox.MarkAckedAsync(item.Id,ack,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),attempt,fence).ConfigureAwait(false))
+            if (await _outbox.MarkAckedAsync(item.Id,ack,_nowMs(),attempt,fence).ConfigureAwait(false))
                 run.Acked++;
             else run.SetFailureIfNone(SyncFailureKind.ConcurrentDrain,"catalog_import_ack_cas_lost");
             return false;
@@ -65,7 +65,7 @@ namespace Win7POS.Data.Online
         private async Task BlockCorrectionAsync(CatalogImportOutboxItem item,int attempt,string code,SyncFailureKind kind,
             DrainAccumulator run,OnlineSyncAttemptFence fence)
         {
-            if (await _outbox.MarkBlockedAsync(item.Id,code,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),attempt,fence).ConfigureAwait(false))
+            if (await _outbox.MarkBlockedAsync(item.Id,code,_nowMs(),attempt,fence).ConfigureAwait(false))
             { run.Blocked++;run.SetFailure(kind,code); }
         }
 

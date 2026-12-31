@@ -773,7 +773,7 @@ ORDER BY key ASC;";
             decimal stock;
             if (!TryParseIntOrExisting(row?.PurchasePrice, existing == null ? 0 : existing.PurchasePrice, out purchase) ||
                 !TryParseLongOrExisting(row?.RetailPrice, existing == null ? 0 : existing.UnitPrice, out retail) ||
-                !TryParseQuantityOrExisting(row?.Quantity, existing == null ? 0 : existing.StockQty, out stock))
+                !SupplierImportAnalyzer.TryFinalStock(row, existing?.StockQty ?? 0, out stock))
             {
                 AddError(result, "Valore numerico non valido per barcode " + barcode);
                 return null;
@@ -814,13 +814,6 @@ ORDER BY key ASC;";
                 existing.StockQty != merged.StockQty ||
                 !TextEquals(existing.SupplierName, merged.SupplierName) ||
                 !TextEquals(existing.CategoryName, merged.CategoryName);
-        }
-
-        private static bool TryParseQuantityOrExisting(string value, decimal existing, out decimal parsed)
-        {
-            parsed = existing;
-            if (string.IsNullOrWhiteSpace(value)) return StockQuantityPolicy.IsValid(parsed) && parsed <= StockQuantityPolicy.MaximumImportQuantity;
-            return StockQuantityPolicy.TryParseImport(value, out parsed);
         }
 
         private static bool TryParseIntOrExisting(string value, int existing, out int parsed)

@@ -242,6 +242,37 @@ public sealed class CatalogImportIntegrityTests
         Assert.AreEqual(0L, db.Value<long>("SELECT is_active FROM categories WHERE id=92"));
     }
 
+    [TestMethod]
+    [DataRow("quantity", "2", "6.5")]
+    [DataRow("quantity", "4.5", "9")]
+    [DataRow("quantity", "0", "4.5")]
+    [DataRow("quantity", "999999999", null)]
+    [DataRow("realQuantity", "2", "2")]
+    public async Task SupplierWorkbookSeparatesDeliveryFromCount(string field, string input, string? expected)
+    {
+        using var db = new Fixture();
+        var table = SupplierImportAnalyzer.BuildRawTable("load", new IReadOnlyList<string>[]
+        {
+            new[] { "barcode", "productName", "purchasePrice", "retailPrice", field },
+            new[] { "00123", "Tazza", "1200", "2000", input }
+        });
+        var rows = SupplierImportAnalyzer.Analyze(table, Array.Empty<Win7POS.Core.Models.ProductDetailsRow>()).EditableRows.ToArray();
+        var service = new SupplierExcelImportApplier(db.Factory);
+        var preview = await service.BuildPreviewAsync(rows);
+        if (expected == null)
+            Assert.IsFalse(preview.CanApply);
+        else
+        {
+            Assert.IsTrue(preview.CanApply);
+            var result = await service.ApplyAsync(preview, new SupplierExcelImportApplyOptions { DryRun = true });
+            Assert.AreEqual(0, result.Errors);
+            Assert.AreEqual(4.5m, db.Value<decimal>("SELECT stock_qty FROM product_meta"));
+            await service.ApplyAsync(preview, new SupplierExcelImportApplyOptions());
+        }
+        Assert.AreEqual(decimal.Parse(expected ?? "4.5", System.Globalization.CultureInfo.InvariantCulture),
+            db.Value<decimal>("SELECT stock_qty FROM product_meta"));
+    }
+
     private sealed class Fixture : IDisposable
     {
         internal readonly string Root = Path.Combine(Path.GetTempPath(), "Win7POS.Catalog." + Guid.NewGuid().ToString("N"));

@@ -2042,7 +2042,11 @@ namespace Win7POS.Core.Import
                 Quantity = Value(values, AndroidImportKeys.RealQuantity)
             };
             if (string.IsNullOrWhiteSpace(row.Quantity))
+            {
                 row.Quantity = Value(values, AndroidImportKeys.Quantity);
+                row.IsDeliveryQuantity = !HasSource(values, AndroidImportKeys.RealQuantity) ||
+                    !string.IsNullOrWhiteSpace(row.Quantity);
+            }
             row.Supplier = Value(values, AndroidImportKeys.Supplier);
             row.Category = Value(values, AndroidImportKeys.Category);
             if (!exists &&
@@ -2153,7 +2157,7 @@ namespace Win7POS.Core.Import
                 SecondProductName = secondProductName,
                 PurchasePrice = existing == null ? NumberTextOrEmpty(row.PurchasePrice, false) : ToIntOrExistingText(row.PurchasePrice, existing.PurchasePrice),
                 RetailPrice = existing == null ? NumberTextOrEmpty(row.RetailPrice, true) : ToLongOrExistingText(row.RetailPrice, existing.UnitPrice),
-                Quantity = QuantityText(row.Quantity, existing == null ? (decimal?)null : existing.StockQty),
+                Quantity = QuantityText(row, existing),
                 Supplier = NormalizeValue(ChooseText(row.Supplier, existing == null ? null : existing.SupplierName)),
                 Category = NormalizeValue(ChooseText(row.Category, existing == null ? null : existing.CategoryName))
             };
@@ -2170,7 +2174,7 @@ namespace Win7POS.Core.Import
             var retail = ToLongNullable(editable.RetailPrice, existing.UnitPrice);
             if (!string.IsNullOrWhiteSpace(editable.RetailPrice) && retail.HasValue && existing.UnitPrice != retail.Value) return true;
             decimal quantity;
-            if (editable.HasQuantitySource && StockQuantityPolicy.TryParseImport(editable.Quantity, out quantity) && existing.StockQty != quantity) return true;
+            if (editable.HasQuantitySource && TryFinalStock(editable, existing.StockQty, out quantity) && existing.StockQty != quantity) return true;
             if (editable.HasSupplierSource && !TextEquals(existing.SupplierName, ChooseText(editable.Supplier, existing.SupplierName))) return true;
             if (editable.HasCategorySource && !TextEquals(existing.CategoryName, ChooseText(editable.Category, existing.CategoryName))) return true;
             return false;
@@ -2220,10 +2224,7 @@ namespace Win7POS.Core.Import
             if (!ValidateText(canonical.SecondProductName, 240, "secondProductName", row, preview)) ok = false;
             if (!ValidateText(canonical.Supplier, 120, "supplier", row, preview)) ok = false;
             if (!ValidateText(canonical.Category, 120, "category", row, preview)) ok = false;
-            decimal quantity;
-            var quantityValid = string.IsNullOrWhiteSpace(row.Quantity)
-                ? existing == null || StockQuantityPolicy.IsValid(existing.StockQty) && existing.StockQty <= StockQuantityPolicy.MaximumImportQuantity
-                : StockQuantityPolicy.TryParseImport(row.Quantity, out quantity);
+            var quantityValid = TryFinalStock(row, existing?.StockQty ?? 0, out _);
             if (!quantityValid)
             {
                 preview.Errors.Add(new SupplierImportError("Valore numerico non valido per quantity (0..999999999, massimo 3 decimali).", row.RowNumber, barcode));
@@ -2290,7 +2291,7 @@ namespace Win7POS.Core.Import
                 SecondProductName = secondProductName,
                 PurchasePrice = existing == null ? NumberTextOrEmpty(row.PurchasePrice, false) : ToIntOrExistingText(row.PurchasePrice, existing.PurchasePrice),
                 RetailPrice = existing == null ? NumberTextOrEmpty(row.RetailPrice, true) : ToLongOrExistingText(row.RetailPrice, existing.UnitPrice),
-                Quantity = QuantityText(row.Quantity, existing == null ? (decimal?)null : existing.StockQty),
+                Quantity = QuantityText(row, existing),
                 Supplier = NormalizeValue(ChooseText(row.Supplier, existing == null ? null : existing.SupplierName)),
                 Category = NormalizeValue(ChooseText(row.Category, existing == null ? null : existing.CategoryName))
             };
@@ -2394,12 +2395,24 @@ namespace Win7POS.Core.Import
 
         private static string NormalizeBarcode(string value) => (value ?? string.Empty).Trim();
 
-        private static string QuantityText(string value, decimal? existing)
+        // Preview, SQLite and the ordinary import wire contract all use the final absolute stock.
+        public static bool TryFinalStock(SupplierImportEditableRow row, decimal existing, out decimal stock)
         {
-            if (string.IsNullOrWhiteSpace(value)) return existing.HasValue ? existing.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
-            decimal quantity;
-            // Analysis retains invalid source text for correction; final preview adds row errors.
-            return StockQuantityPolicy.TryParseImport(value, out quantity) ? quantity.ToString(CultureInfo.InvariantCulture) : value.Trim();
+            stock = existing;
+            if (!string.IsNullOrWhiteSpace(row?.Quantity))
+            {
+                if (!StockQuantityPolicy.TryParseImport(row.Quantity, out var quantity)) return false;
+                if (row.IsDeliveryQuantity && !StockQuantityPolicy.IsValid(existing)) return false;
+                stock = row.IsDeliveryQuantity ? existing + quantity : quantity;
+            }
+            return StockQuantityPolicy.IsValid(stock) && stock <= StockQuantityPolicy.MaximumImportQuantity;
+        }
+
+        private static string QuantityText(SupplierImportEditableRow row, ProductDetailsRow existing)
+        {
+            if (existing == null && string.IsNullOrWhiteSpace(row.Quantity)) return string.Empty;
+            return TryFinalStock(row, existing?.StockQty ?? 0, out var stock)
+                ? stock.ToString(CultureInfo.InvariantCulture) : (row.Quantity ?? "").Trim();
         }
 
         private static int? ToIntNullable(string value, int existing)
