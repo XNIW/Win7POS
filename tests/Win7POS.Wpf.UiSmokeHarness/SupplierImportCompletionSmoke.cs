@@ -30,6 +30,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await CatalogImportCompletionSmoke.RunAsync();
             SeedShop();
             var lines = EnvironmentDetails();
+            lines.Add("catalog_csv_roundtrip_backup_rollback_stale_paging_and_mapping=PASS");
             lines.Add("sampling=one warmup then five post-change samples; pre-change evidence has one cold sample only");
             var dispatcher = Dispatcher.CurrentDispatcher;
             var authorizationCalls = 0;

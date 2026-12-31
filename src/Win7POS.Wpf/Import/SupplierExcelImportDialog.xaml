@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:chrome="clr-namespace:Win7POS.Wpf.Chrome"
+        xmlns:local="clr-namespace:Win7POS.Wpf.Import"
         xmlns:loc="clr-namespace:Win7POS.Wpf.Localization"
         Title="{Binding Source={x:Static loc:PosLocalization.Current}, Path=[supplierExcelImport.title]}"
         ShowHeader="False"
@@ -20,6 +21,7 @@
         ResizeMode="CanResize"
         ShowInTaskbar="False">
     <chrome:DialogShellWindow.Resources>
+        <local:ImportFeedback x:Key="ImportFeedback"/>
         <Style TargetType="DataGrid" BasedOn="{StaticResource ModernDataGridStyle}">
             <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
             <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
@@ -51,6 +53,14 @@
 
         <TextBlock Grid.Row="0" Text="{loc:Loc supplierExcelImport.title}" Style="{StaticResource DialogTitleStyle}"/>
 
+        <ScrollViewer Grid.Row="1" Grid.RowSpan="2" x:Name="WizardViewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Focusable="False">
+        <Grid MinWidth="790" MinHeight="410" Height="{Binding ViewportHeight, ElementName=WizardViewport}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="{loc:Loc import.supplierScope}" TextWrapping="Wrap" Foreground="#534164"/>
         <Border Grid.Row="1" Margin="0,10,0,12" Padding="8" CornerRadius="8"
                 Background="#FCFBFE" BorderBrush="#E4DBEF" BorderThickness="1"
                 AutomationProperties.AutomationId="SupplierImport.StepIndicator">
@@ -389,7 +399,11 @@
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldProductName}" Binding="{Binding ProductName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="220"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldSecondProductName}" Binding="{Binding SecondProductName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="180"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldPurchasePrice}" Binding="{Binding PurchasePrice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
+                        <DataGridTextColumn Header="CLP" IsReadOnly="True" Width="SizeToCells" MinWidth="88"
+                            Binding="{Binding PurchasePrice, Mode=OneWay, Converter={StaticResource ImportFeedback}, ConverterParameter=Cost}"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldRetailPrice}" Binding="{Binding RetailPrice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
+                        <DataGridTextColumn Header="CLP" IsReadOnly="True" Width="SizeToCells" MinWidth="88"
+                            Binding="{Binding RetailPrice, Mode=OneWay, Converter={StaticResource ImportFeedback}, ConverterParameter=Retail}"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldQuantity}" Binding="{Binding Quantity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="90"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldSupplier}" Binding="{Binding Supplier, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldCategory}" Binding="{Binding Category, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
@@ -543,18 +557,20 @@
             </Border>
         </Grid>
 
+        </Grid>
+        </ScrollViewer>
         <Grid Grid.Row="3" Margin="{StaticResource DialogFooterMargin}">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding Status}"
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="{Binding Status}" MaxHeight="38" ToolTip="{Binding Status}"
                        VerticalAlignment="Center"
                        TextWrapping="Wrap"
                        Foreground="#5E3F86"
                        AutomationProperties.AutomationId="SupplierImport.Status"
                        AutomationProperties.LiveSetting="Polite"/>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+            <WrapPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="BackButton" MinWidth="100" Height="42" Margin="0,0,8,0"
                         Command="{Binding BackCommand}"
                         Style="{StaticResource DialogCancelButtonStyle}"
@@ -623,7 +639,7 @@
                         <TextBlock Text="{loc:Loc common.cancel}" Margin="8,0,0,0"/>
                     </StackPanel>
                 </Button>
-            </StackPanel>
+            </WrapPanel>
         </Grid>
     </Grid>
 </chrome:DialogShellWindow>

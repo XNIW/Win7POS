@@ -22,7 +22,7 @@
         </Grid.RowDefinitions>
         <TextBlock Grid.Row="0" Text="{Binding DialogTitle}" Style="{StaticResource DialogTitleStyle}"/>
         <Border Grid.Row="1" Background="#FCFBFE" BorderBrush="#E4DBEF" BorderThickness="1" CornerRadius="10" Padding="18">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" IsEnabled="{Binding CanChangeProduct}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -63,19 +63,26 @@
 
                     <!-- Prezzo vendita -->
                     <TextBlock x:Name="ProductSalePriceLabel" Grid.Row="2" Grid.Column="0" Margin="0,10,0,0" VerticalAlignment="Center" Text="{loc:Loc products.salePriceClp}"/>
-                    <TextBox x:Name="PriceBox" Grid.Row="2" Grid.Column="1" Margin="8,10,0,0"
+                    <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,10,0,0">
+                        <TextBox x:Name="PriceBox"
                              Text="{Binding PriceText, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource ModernTextBoxStyle}"
                              KeyDown="PriceBox_KeyDown"
                              GotKeyboardFocus="PriceBox_GotKeyboardFocus"
                              AutomationProperties.AutomationId="ProductEditor.SalePrice"
                              AutomationProperties.LabeledBy="{Binding ElementName=ProductSalePriceLabel}"/>
+                        <TextBlock Text="{Binding PriceError}" Foreground="#A11A32" TextWrapping="Wrap" MaxWidth="330" HorizontalAlignment="Left" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
 
                     <!-- Prezzo acquisto -->
                     <TextBlock Grid.Row="3" Grid.Column="0" Margin="0,10,0,0" VerticalAlignment="Center" Text="{loc:Loc products.purchasePrice}"/>
-                    <TextBox Grid.Row="3" Grid.Column="1" Margin="8,10,0,0"
+                    <StackPanel Grid.Row="3" Grid.Column="1" Margin="8,10,0,0">
+                        <TextBox
                              Text="{Binding PurchasePriceText, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource ModernTextBoxStyle}"/>
+                        <TextBlock Text="{Binding PurchasePriceError}" Foreground="#A11A32" TextWrapping="Wrap" MaxWidth="330" HorizontalAlignment="Left" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding ProposedCostText}" Foreground="#4F357C" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    </StackPanel>
 
                     <!-- Fornitore -->
                     <TextBlock Grid.Row="4" Grid.Column="0" Margin="0,10,0,0" VerticalAlignment="Center" Text="{loc:Loc products.supplier}"/>

@@ -574,6 +574,12 @@ namespace Win7POS.Wpf.Import
             {
                 Status = PosLocalization.T("supplierExcelImport.statusOperationCancelled");
             }
+            catch (Exception ex) when (ex is IOException || ex.Message == PosLocalization.T("import.previewStale"))
+            {
+                _mappingChanged = true;
+                InvalidateSyncPreview();
+                Status = PosLocalization.T("import.previewStale");
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Supplier Excel sync preview failed");
@@ -589,6 +595,8 @@ namespace Win7POS.Wpf.Import
             }
         }
 
+        private bool _batchPricing;
+
         private void ApplyMarkup()
         {
             double markup;
@@ -599,13 +607,20 @@ namespace Win7POS.Wpf.Import
                 return;
             }
 
-            var changed = SupplierRetailPriceHelper.ApplyMarkupToRetailPriceRows(
-                EditableRows.Where(row => row != null && !row.IsSkipped),
-                markup,
-                RoundTo,
-                ApplyOnlyEmptyRetailPrice);
-            InvalidateSyncPreview();
-            RefreshEditableRows();
+            int changed;
+            _batchPricing = true;
+            try
+            {
+                changed = SupplierRetailPriceHelper.ApplyMarkupToRetailPriceRows(
+                    EditableRows.Where(row => row != null && !row.IsSkipped),
+                    markup, RoundTo, ApplyOnlyEmptyRetailPrice);
+            }
+            finally
+            {
+                _batchPricing = false;
+                InvalidateSyncPreview();
+                NotifyRowCounts();
+            }
             Status = PosLocalization.F("supplierExcelImport.markupApplied", changed);
         }
 
@@ -743,6 +758,8 @@ namespace Win7POS.Wpf.Import
 
         private void EditableRow_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
+            // Row bindings still update. Defer the full-list totals until the end of the batch.
+            if (_batchPricing) return;
             if (e == null ||
                 e.PropertyName == nameof(SupplierImportEditableRow.RetailPrice) ||
                 e.PropertyName == nameof(SupplierImportEditableRow.Barcode) ||
@@ -757,26 +774,12 @@ namespace Win7POS.Wpf.Import
             {
                 if (IsBusy) _operationCancellation?.Cancel();
                 InvalidateSyncPreview();
-                OnPropertyChanged(nameof(MissingNewRetailPriceCount));
-                OnPropertyChanged(nameof(MissingBarcodeCount));
-                OnPropertyChanged(nameof(MissingNewIdentityCount));
-                OnPropertyChanged(nameof(InvalidNumberCount));
-                OnPropertyChanged(nameof(SkippedRowsCount));
-                OnPropertyChanged(nameof(CanApply));
-                OnPropertyChanged(nameof(HasBarcodeWarning));
-                OnPropertyChanged(nameof(HasIdentityWarning));
-                OnPropertyChanged(nameof(HasInvalidNumberWarning));
-                OnPropertyChanged(nameof(HasRetailPriceWarning));
-                RaiseCanExecuteChanged();
+                NotifyRowCounts();
             }
         }
 
-        private void RefreshEditableRows()
+        private void NotifyRowCounts()
         {
-            var rows = EditableRows.ToList();
-            EditableRows.Clear();
-            foreach (var row in rows)
-                EditableRows.Add(row);
             OnPropertyChanged(nameof(MissingNewRetailPriceCount));
             OnPropertyChanged(nameof(MissingBarcodeCount));
             OnPropertyChanged(nameof(MissingNewIdentityCount));

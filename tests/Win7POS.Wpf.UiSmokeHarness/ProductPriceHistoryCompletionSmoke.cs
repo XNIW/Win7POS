@@ -12,10 +12,14 @@ using System.Windows.Threading;
 using Dapper;
 using Win7POS.Core;
 using Win7POS.Core.Models;
+using Win7POS.Core.Import;
 using Win7POS.Data;
 using Win7POS.Data.Repositories;
 using Win7POS.Wpf.Products;
 using Win7POS.Wpf.Pos;
+using Win7POS.Wpf.Chrome;
+using Win7POS.Wpf.Import;
+using Win7POS.Wpf.Infrastructure;
 using Win7POS.Wpf.Localization;
 
 namespace Win7POS.Wpf.UiSmokeHarness
@@ -40,6 +44,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await CheckAsync(lines, failures, "service_rollback_retry_focus", CheckServiceFailureAsync);
             await CheckAsync(lines, failures, "double_confirm_loading_refresh", CheckDoubleConfirmAsync);
             await CheckAsync(lines, failures, "field_localization_four_languages", CheckLocalizationAsync);
+            await CheckAsync(lines, failures, "catalog_four_dialogs_six_simulated_work_areas", CheckCatalogWindowsAsync);
             Require(failures.Count == 0, string.Join(" | ", failures));
         }
 
@@ -325,6 +330,70 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await WaitForIdleAsync(fixture.Vm);
             Require(HistoryCount(fixture.Factory, fixture.Barcode) == 2 && OutboxCount(fixture.Factory) == before + 2 && fixture.Vm.NewRetailText == "" && fixture.Vm.NewPurchaseText == "",
                 "double confirm duplicated effects or lost completion");
+        }
+
+        private static async Task CheckCatalogWindowsAsync()
+        {
+            var fixture = await CreateAsync("CATALOG-WINDOWS");
+            var product = await fixture.Products.GetDetailsByIdAsync(fixture.Id);
+            var original = PosLocalization.Current.CurrentLanguage;
+            var owner = new Window { Width = 900, Height = 640, ShowInTaskbar = false };
+            try
+            {
+                owner.Show();
+                var supplier = new SupplierExcelImportDialog(() => true);
+                var wizard = (SupplierExcelImportViewModel)supplier.DataContext;
+                wizard.StepIndex = 2;
+                wizard.EditableRows.Add(new SupplierImportEditableRow { Barcode = "00123", RetailPrice = "1.99.0" });
+                var edit = new ProductEditViewModel(ProductEditMode.Edit, product, new ProductsWorkflowService());
+                foreach (var dialog in new DialogShellWindow[]
+                {
+                    new ImportDataDialog(), supplier, new ProductEditDialog(edit), new ProductPriceHistoryDialog(fixture.Vm)
+                })
+                {
+                    try
+                    {
+                        dialog.Owner = owner;
+                        dialog.Show();
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        if (dialog is ProductPriceHistoryDialog) await WaitForIdleAsync(fixture.Vm);
+                        var root = (FrameworkElement)dialog.DialogContent;
+                        var cancel = Descendants(root).OfType<Button>().Single(b => b.IsCancel && b.IsVisible);
+                        Require(cancel.IsEnabled && cancel.Focusable && cancel.IsTabStop, dialog.Title + " keyboard close");
+                        Keyboard.Focus(cancel);
+                        Require(cancel.IsKeyboardFocusWithin || FocusManager.GetFocusedElement(dialog) == cancel, dialog.Title + " focus");
+                        if (dialog.UseModalOverlay)
+                        {
+                            var card = ((Panel)dialog.Content).Children.OfType<Border>().Single();
+                            var host = (FrameworkElement)dialog.Content;
+                            var middle = card.TranslatePoint(new Point(card.ActualWidth / 2, card.ActualHeight / 2), host);
+                            Require(Math.Abs(middle.X - host.ActualWidth / 2) <= 2 && Math.Abs(middle.Y - host.ActualHeight / 2) <= 2,
+                                dialog.Title + " overlay not centered");
+                        }
+                        // Simulate the available DIP viewport, without changing the runner DPI or screen.
+                        int sample = 0;
+                        foreach (var width in new[] { 1024, 1366 })
+                        foreach (var scale in new[] { 1.0, 1.25, 2.0 })
+                        {
+                            PosLocalization.Current.SetLanguage(new[] { "it", "es", "en", "zh-CN" }[sample++ % 4]);
+                            var work = new Rect(-width / scale, 0, width / scale, 728 / scale);
+                            var bounds = MonitorHelper.ConstrainToWorkArea(new Rect(0, 0, dialog.ActualWidth, dialog.ActualHeight), work, true);
+                            Require(work.Contains(bounds), dialog.Title + " work area");
+                            root.MaxWidth = Math.Min(bounds.Width, work.Width - 48) - 50;
+                            root.MaxHeight = Math.Min(bounds.Height, work.Height - 48) - 30;
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            root.UpdateLayout();
+                            var footer = cancel.TransformToAncestor(root).TransformBounds(new Rect(cancel.RenderSize));
+                            var body = Descendants(root).OfType<ScrollViewer>().FirstOrDefault(x => x.ActualHeight > 0 && x.IsVisible);
+                            Require(footer.Width > 0 && footer.Height > 0 && footer.X >= -1 && footer.Y >= -1 &&
+                                footer.Right <= root.ActualWidth + 1 && footer.Bottom <= root.ActualHeight + 1 &&
+                                body != null && body.ViewportHeight > 0, dialog.Title + " footer/body " + width + "@" + scale);
+                        }
+                    }
+                    finally { dialog.Close(); }
+                }
+            }
+            finally { owner.Close(); PosLocalization.Current.SetLanguage(original); }
         }
 
         private static async Task CheckLocalizationAsync()

@@ -32,6 +32,7 @@ namespace Win7POS.Wpf.Products
         private string _purchasePriceText = "";
         private bool _saving;
         private bool _saved;
+        internal bool IsSaving => _saving && !_saved;
         public bool CanChangeProduct => !_saving && !_saved;
         private string _stockText = "0";
         private string _articleCode = string.Empty;

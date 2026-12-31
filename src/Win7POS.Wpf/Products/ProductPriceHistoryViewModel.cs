@@ -75,6 +75,7 @@ namespace Win7POS.Wpf.Products
         public string NewRetailError => PriceInputError(ParsePriceInput(NewRetailText));
         public string NewPurchaseError => PriceInputError(ParsePriceInput(NewPurchaseText));
         public bool CanEditPrices => _canEditPrices;
+        public bool CanClose { get; private set; } = true;
         public bool CanEditPriceInputs => CanEditPrices && !IsBusy;
         public bool CanApplyNewPrices
         {
@@ -184,6 +185,8 @@ namespace Win7POS.Wpf.Products
 
             // Own the operation before the first service await. Both validated values
             // are captured above, and refresh keeps the same busy interval.
+            CanClose = false;
+            OnPropertyChanged(nameof(CanClose));
             IsBusy = true;
             StatusMessage = PosLocalization.T("priceHistory.savingPrices");
             try
@@ -212,6 +215,8 @@ namespace Win7POS.Wpf.Products
             }
             finally
             {
+                CanClose = true;
+                OnPropertyChanged(nameof(CanClose));
                 IsBusy = false;
             }
         }

@@ -45,6 +45,7 @@ namespace Win7POS.Wpf.Import
                 ImportSource content;
                 using (ImportSource.Capture(filePath, token, out content))
                     source = await LoadParseResultAsync(filePath, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 var rows = ImportAnalyzer.UniqueRows(source.Parse);
                 var analysis = ImportAnalyzer.Analyze(source.Parse);
                 token.ThrowIfCancellationRequested();
@@ -400,14 +401,15 @@ namespace Win7POS.Wpf.Import
                 {
                     var error = Errors[n];
                     yield return new ImportDiffItem { LineNumber = error.LineNumber, Kind = ImportDiffKind.InvalidRow,
-                        Details = error.Column + " · " + error.Original + " · " + error.Message };
+                        Details = ImportFeedback.Error(error) };
                     continue;
                 }
                 int index = n - Errors.Count;
                 var row = rows[index];
                 var item = index < Diff.Items.Count ? Diff.Items[index] : ImportDiffer.Describe(row, Diff.Baseline, Fields);
                 Diff.Baseline.TryGetValue(row.Barcode, out var old);
-                item.Details = DescribeFields(row, old);
+                item.Details = item.Kind == ImportDiffKind.InvalidRow
+                    ? PosLocalization.T("import.invalidRow") : DescribeFields(row, old);
                 yield return item;
             }
         }
@@ -419,17 +421,17 @@ namespace Win7POS.Wpf.Import
             {
                 if (value == null || value.ToString() == "" || Equals(before, value)) return;
                 var update = old == null ? Fields.InsertNew : enabled;
-                parts.Add(label + " " + (before ?? "—") + (update ? " → " : " × ") + value);
+                parts.Add(ImportFeedback.Label(label) + " " + (before ?? "—") + (update ? " → " : " × ") + value);
             }
             Field("Name", old?.Name, row.Name, Fields.UpdateName);
-            Field("CLP", old?.UnitPrice, row.HasPrice ? (long?)row.UnitPrice : null, Fields.UpdatePrice);
+            Field("Retail", old?.UnitPrice, row.HasPrice ? (long?)row.UnitPrice : null, Fields.UpdatePrice);
             Field("Cost", old?.Cost, row.Cost, Fields.UpdateCost);
             Field("Stock", old?.Stock, row.Stock, Fields.UpdateStock);
             Field("Article", old?.ArticleCode, row.ArticleCode, Fields.UpdateDetails);
             Field("Name2", old?.Name2, row.Name2, Fields.UpdateDetails);
             Field("Supplier", old?.SupplierName, row.SupplierName, Fields.UpdateDetails);
             Field("Category", old?.CategoryName, row.CategoryName, Fields.UpdateDetails);
-            if (!string.IsNullOrEmpty(row.BlankFields)) parts.Add("∅ " + row.BlankFields);
+            if (!string.IsNullOrEmpty(row.BlankFields)) parts.Add("∅ " + string.Join(", ", row.BlankFields.Split(',').Select(x => ImportFeedback.Label(x.Trim()))));
             return string.Join(" · ", parts);
         }
         public IReadOnlyList<Core.ImportDb.SupplierRow> DedicatedSuppliers { get; set; }

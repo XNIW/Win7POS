@@ -28,7 +28,29 @@ namespace Win7POS.Wpf.UiSmokeHarness
 INSERT INTO product_meta(barcode,article_code,name2,purchase_price,stock_qty,supplier_name,category_name)
 VALUES('QA-00123','TA1','杯',1200,4.5,'F1','Casa')");
             }
-            await new ProductsWorkflowService().ExportSingleCsvAsync(file);
+            using (var conn = source.Open())
+            {
+                conn.Execute(@"INSERT INTO suppliers(id,name) VALUES(9001,'F1');
+INSERT INTO categories(id,name) VALUES(9002,'Casa');
+UPDATE product_meta SET supplier_id=9001,category_id=9002,purchase_old=1100,retail_old=1900 WHERE barcode='QA-00123';
+INSERT INTO product_price_history(barcode,timestamp,type,old_price,new_price,source)
+VALUES('QA-00123','2026-01-01 11:00:00','retail',1900,2000,'QA');");
+            }
+            var exporter = new ProductsWorkflowService();
+            var workbook = Path.Combine(folder, "catalog.xlsx");
+            await exporter.ExportWorkbookAsync(workbook);
+            var restored = PosDbOptions.ForPath(Path.Combine(folder, "restored.db"));
+            using var workbookAuthority = PosDatabaseAuthorityLease.AcquireSyntheticNew(restored);
+            var xlsx = await service.AnalyzeAsync(workbook, restored.DbPath);
+            await service.ApplyAsync(xlsx.RowsModel, xlsx.DiffModel, true, true, false, false, restored.DbPath);
+            using (var conn = new SqliteConnectionFactory(restored).Open())
+                Require(conn.QuerySingle<int>(@"SELECT count(*) FROM products JOIN product_meta USING(barcode)
+JOIN product_price_history USING(barcode) JOIN suppliers ON suppliers.id=product_meta.supplier_id
+JOIN categories ON categories.id=product_meta.category_id
+WHERE barcode='QA-00123' AND suppliers.id=9001 AND suppliers.name='F1' AND categories.id=9002 AND categories.name='Casa'
+AND purchase_old=1100 AND retail_old=1900 AND stock_qty=4.5 AND type='retail' AND new_price=2000 AND old_price=1900 AND source='QA'") == 1,
+                    "workbook round trip lost IDs, metadata or history");
+            await exporter.ExportSingleCsvAsync(file);
             var exported = File.ReadAllLines(file);
             var record = exported.Single(x => x.StartsWith("QA-00123;", StringComparison.Ordinal));
             File.WriteAllLines(file, new[] { exported[0], record });
@@ -96,6 +118,50 @@ AND unitPrice=2000 AND purchase_price=1200 AND supplier_id IS NOT NULL AND categ
                 "late invalid price unavailable");
             vm.NextPageCommand.Execute(null);
             Require(vm.DiffItems.Count == 2, "second preview page missing");
+            await CheckSupplierMappingAsync(folder);
+        }
+
+        private static async Task CheckSupplierMappingAsync(string folder)
+        {
+            var file = Path.Combine(folder, "supplier.xlsx");
+            SupplierExcelWpfViewModelSmoke.CreateSupplierFixture(file, "xlsx", "Mapping");
+            var wizard = new SupplierExcelImportViewModel { SelectedPath = file };
+            Task Idle() => CartPerformanceRegressionSmoke.WaitAsync(() => !wizard.IsBusy, "wizard idle", 15000);
+            wizard.AnalyzeCommand.Execute(null);
+            await Idle();
+            Require(wizard.StepIndex == 1 && wizard.CanProceedToStep3, "missing mapping");
+            var analysis = wizard.Analysis;
+            wizard.NextCommand.Execute(null);
+            await Idle();
+            Require(wizard.StepIndex == 2 && ReferenceEquals(analysis, wizard.Analysis), "unchanged mapping reanalyzed");
+            var row = wizard.EditableRows.Single();
+            row.PurchasePrice = "1.990";
+            row.RetailPrice = "";
+            wizard.MarkupPercent = "50";
+            wizard.RoundTo = 1;
+            var grid = 0;
+            var totals = 0;
+            wizard.EditableRows.CollectionChanged += (_, __) => grid++;
+            wizard.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(wizard.MissingNewRetailPriceCount)) totals++; };
+            wizard.ApplyMarkupCommand.Execute(null);
+            Require(grid == 0 && totals == 1 && row.RetailPrice == "2985" && wizard.MissingNewRetailPriceCount == 0,
+                "bulk markup rebuilt rows or repeated totals");
+            wizard.BackCommand.Execute(null);
+            var column = wizard.Columns.First(x => x.CanonicalKey == AndroidImportKeys.PurchasePrice);
+            column.IsEnabled = false;
+            wizard.NextCommand.Execute(null);
+            Require(wizard.IsBusy, "changed mapping did not reanalyze");
+            wizard.CancelCommand.Execute(null);
+            await Idle();
+            Require(wizard.StepIndex == 1 && !wizard.CanApply && wizard.SyncPreview == null, "cancelled mapping advanced");
+            column.IsEnabled = true;
+            wizard.NextCommand.Execute(null);
+            await Idle();
+            Require(wizard.StepIndex == 2 && !ReferenceEquals(analysis, wizard.Analysis), "mapping not recomputed");
+            File.AppendAllText(file, "source changed");
+            wizard.SyncPreviewCommand.Execute(null);
+            await Idle();
+            Require(wizard.StepIndex == 2 && !wizard.CanApply && wizard.SyncPreview == null, "replaced supplier file accepted");
         }
     }
 }

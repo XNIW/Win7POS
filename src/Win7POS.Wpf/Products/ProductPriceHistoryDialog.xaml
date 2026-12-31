@@ -16,17 +16,20 @@
     <Grid Margin="0" Background="#F1EDF7">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-
-        <!-- Header: titolo -->
         <TextBlock Grid.Row="0" Text="{loc:Loc priceHistory.title}" Style="{StaticResource DialogTitleStyle}"/>
+        <ScrollViewer Grid.Row="1" x:Name="HistoryViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <Grid MinWidth="660" MinHeight="570" Height="{Binding ViewportHeight, ElementName=HistoryViewport}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
         <!-- Card: Barcode, Nome, Prezzi attuali -->
-        <Border Grid.Row="1" Padding="12" Margin="0,0,0,12" Background="#FCFBFE" CornerRadius="10" BorderBrush="#E4DBEF" BorderThickness="1">
+        <Border Grid.Row="0" Padding="12" Margin="0,0,0,12" Background="#FCFBFE" CornerRadius="10" BorderBrush="#E4DBEF" BorderThickness="1">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -55,7 +58,7 @@
         </Border>
 
         <!-- Azioni: Aggiorna + Nuovo prezzo vendita/acquisto -->
-        <Border Grid.Row="2" Padding="8" Margin="0,0,0,8" Background="#FCFBFE" CornerRadius="8" BorderBrush="#E4DBEF" BorderThickness="1">
+        <Border Grid.Row="1" Padding="8" Margin="0,0,0,8" Background="#FCFBFE" CornerRadius="8" BorderBrush="#E4DBEF" BorderThickness="1">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -89,7 +92,7 @@
         </Border>
 
         <!-- Storico vendita -->
-        <GroupBox Grid.Row="3" Header="{loc:Loc priceHistory.saleHistory}" Margin="0,0,0,8" Padding="8">
+        <GroupBox Grid.Row="2" Header="{loc:Loc priceHistory.saleHistory}" Margin="0,0,0,8" Padding="8">
             <DataGrid ItemsSource="{Binding RetailHistory}" AutoGenerateColumns="False" IsReadOnly="True"
                       HeadersVisibility="Column" GridLinesVisibility="Horizontal" MinHeight="120">
                 <DataGrid.RowStyle>
@@ -109,7 +112,7 @@
         </GroupBox>
 
         <!-- Storico acquisto -->
-        <GroupBox Grid.Row="4" Header="{loc:Loc priceHistory.purchaseHistory}" Margin="0,0,0,8" Padding="8">
+        <GroupBox Grid.Row="3" Header="{loc:Loc priceHistory.purchaseHistory}" Margin="0,0,0,8" Padding="8">
             <DataGrid ItemsSource="{Binding PurchaseHistory}" AutoGenerateColumns="False" IsReadOnly="True"
                       HeadersVisibility="Column" GridLinesVisibility="Horizontal" MinHeight="120">
                 <DataGrid.RowStyle>
@@ -128,8 +131,10 @@
             </DataGrid>
         </GroupBox>
 
-        <DockPanel Grid.Row="5" Margin="{StaticResource DialogFooterMargin}">
-            <Button MinWidth="90" HorizontalAlignment="Left" IsCancel="True" Click="Close_Click" Style="{StaticResource DialogCancelButtonStyle}">
+        </Grid>
+        </ScrollViewer>
+        <DockPanel Grid.Row="2" Margin="{StaticResource DialogFooterMargin}">
+            <Button MinWidth="90" HorizontalAlignment="Left" IsEnabled="{Binding CanClose}" IsCancel="True" Click="Close_Click" Style="{StaticResource DialogCancelButtonStyle}">
                 <StackPanel Style="{StaticResource IconButtonContent}">
                     <Path Data="{StaticResource IconClear}" Style="{StaticResource ButtonIconPathStyle}"/>
                     <TextBlock Text="{loc:Loc common.close}" Margin="8,0,0,0"/>

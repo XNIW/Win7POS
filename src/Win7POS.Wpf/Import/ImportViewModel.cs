@@ -126,7 +126,7 @@ namespace Win7POS.Wpf.Import
             get => _dryRun;
             set
             {
-                if (_dryRun == value || IsBusy) return;
+                if (_dryRun == value || IsApplying) return;
                 _dryRun = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(ApplyModeText));
@@ -244,7 +244,14 @@ namespace Win7POS.Wpf.Import
                 RaiseCanExecuteChanged();
             }
             catch (OperationCanceledException) { Status = PosLocalization.T("supplierExcelImport.statusAnalysisCancelled"); }
-            catch (FormatException ex) { Status = PosLocalization.T("import.analysisFailedFriendly"); Summary = Status + Environment.NewLine + ex.Message; }
+            catch (FormatException ex)
+            {
+                Status = PosLocalization.T("import.analysisFailedFriendly");
+                var parts = ex.Message.Split('·');
+                Summary = Status + Environment.NewLine + ex.Message;
+                if (parts.Length == 4 && parts[2].Contains("Price"))
+                    Summary += Environment.NewLine + ImportFeedback.Correct(parts[3].Trim());
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Catalog import analysis failed");
@@ -324,7 +331,7 @@ namespace Win7POS.Wpf.Import
                 if (result.Success && !DryRun)
                 {
                     ClearAnalyzeCache();
-                    Win7POS.Wpf.Infrastructure.CatalogEvents.RaiseCatalogChanged(null);
+                    Win7POS.Wpf.Infrastructure.CatalogEvents.AdvanceRevision();
                 }
                 OnPropertyChanged(nameof(CanApplyImport));
             }
@@ -350,6 +357,18 @@ namespace Win7POS.Wpf.Import
 
         private static string GetSafeApplyFailure(Exception ex)
         {
+            if (ex.InnerException is Microsoft.Data.Sqlite.SqliteException sql)
+            {
+                var context = (ex.Message ?? "").Split(':')[0];
+                if (context.StartsWith("PriceHistory ", StringComparison.Ordinal) ||
+                    context.StartsWith("Product row ", StringComparison.Ordinal))
+                    return PosLocalization.F("import.rollback", context, sql.SqliteExtendedErrorCode);
+            }
+            if (ex.InnerException is InvalidOperationException reference &&
+                (reference.Message.StartsWith("SupplierId /") || reference.Message.StartsWith("CategoryId /")))
+                return PosLocalization.T("import.idConflict") + " " + reference.Message;
+            if (ex.Message.StartsWith("Catalog ID ") || ex.Message.StartsWith("Dedicated local ") ||
+                ex.Message.StartsWith("Conflicting ")) return PosLocalization.T("import.idConflict");
             var safeKeys = new[]
             {
                 "import.backupNotCreated",
