@@ -16,6 +16,7 @@ namespace Win7POS.Core.Import
         public int CategoriesFromDb { get; set; }
         public int CategoriesCreated { get; set; }
         public int PriceHistoryInserted { get; set; }
+        public int PriceHistoryDuplicates { get; set; }
         public int PriceHistorySkipped { get; set; }
         public int SupplierNameOverwrittenCount { get; set; }
         public int CategoryNameOverwrittenCount { get; set; }

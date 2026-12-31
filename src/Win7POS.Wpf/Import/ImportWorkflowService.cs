@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+using Win7POS.Data.Backup;
 using Win7POS.Core;
 using Win7POS.Core.Audit;
 using Win7POS.Core.Import;
@@ -23,20 +25,38 @@ namespace Win7POS.Wpf.Import
         private readonly FileLogger _logger = new FileLogger("ImportWorkflowService");
         private readonly AuditLogRepository _audit = new AuditLogRepository();
 
-        public async Task<ImportAnalyzeUiResult> AnalyzeAsync(string filePath, string dbPath = "", int maxItems = 200)
+        internal Func<SqliteConnectionFactory, string, Task> BackupAsync { get; set; } =
+            (factory, path) => new SqliteOnlineBackup(factory).CreateVerifiedAsync(path);
+
+        public Task<ImportAnalyzeUiResult> AnalyzeAsync(string filePath, string dbPath = "", int maxItems = 200,
+            ImportApplyOptions options = null, CancellationToken token = default)
+        {
+            var captured = options?.Copy() ?? new ImportApplyOptions();
+            return Task.Run(() => AnalyzeCoreAsync(filePath, dbPath, maxItems, captured, token), token);
+        }
+
+        private async Task<ImportAnalyzeUiResult> AnalyzeCoreAsync(string filePath, string dbPath, int maxItems,
+            ImportApplyOptions options, CancellationToken token)
         {
             _logger.LogInfo("Analyze start: " + filePath);
             try
             {
-                var source = await LoadParseResultAsync(filePath).ConfigureAwait(false);
+                ParsedImportSource source;
+                ImportSource content;
+                using (ImportSource.Capture(filePath, token, out content))
+                    source = await LoadParseResultAsync(filePath, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                var rows = ImportAnalyzer.UniqueRows(source.Parse);
                 var analysis = ImportAnalyzer.Analyze(source.Parse);
-                var rows = UniqueRows(source.Parse.Rows);
-
+                token.ThrowIfCancellationRequested();
                 var opt = ResolveDbOptions(dbPath);
                 DbInitializer.EnsureCreated(opt);
-                var products = new ProductRepository(new SqliteConnectionFactory(opt));
-                var diff = await new ImportDiffer(new ProductSnapshotLookupAdapter(products)).DiffAsync(rows, maxItems).ConfigureAwait(false);
-
+                var factory = new SqliteConnectionFactory(opt);
+                ImportDiffResult diff;
+                using (var conn = factory.Open())
+                    diff = await new ImportDiffer(new ProductSnapshotLookupAdapter(conn, null))
+                        .DiffAsync(rows, maxItems, options).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 var result = new ImportAnalyzeUiResult
                 {
                     NewCount = diff.Summary.NewProduct,
@@ -45,15 +65,14 @@ namespace Win7POS.Wpf.Import
                     ErrorCount = analysis.ErrorRows + diff.Summary.InvalidRow + (source.WorkbookAnalysis?.Errors.Count ?? 0),
                     Summary = BuildAnalyzeSummary(filePath, opt.DbPath, source.Parse, analysis, diff, source.WorkbookAnalysis),
                     RowsModel = rows,
-                    DiffModel = diff,
+                    Diff = diff, Fields = options, File = content, Database = opt.DbPath,
+                    Total = source.Parse.TotalRows, Errors = source.Parse.Errors, DuplicateCount = analysis.Duplicates,
                     DedicatedSuppliers = source.DedicatedSuppliers ?? Array.Empty<Core.ImportDb.SupplierRow>(),
                     DedicatedCategories = source.DedicatedCategories ?? Array.Empty<Core.ImportDb.CategoryRow>(),
                     PriceHistoryRows = source.PriceHistoryRows ?? Array.Empty<Core.ImportDb.PriceHistoryRow>()
                 };
 
-                foreach (var item in diff.Items)
-                    result.Items.Add(item);
-
+                result.Items.AddRange(result.Page(0, maxItems));
                 _logger.LogInfo("Analyze end: ok, items=" + result.Items.Count);
                 return result;
             }
@@ -74,7 +93,9 @@ namespace Win7POS.Wpf.Import
             string dbPath = "",
             IReadOnlyList<Core.ImportDb.SupplierRow> dedicatedSuppliers = null,
             IReadOnlyList<Core.ImportDb.CategoryRow> dedicatedCategories = null,
-            IReadOnlyList<Core.ImportDb.PriceHistoryRow> priceHistoryRows = null)
+            IReadOnlyList<Core.ImportDb.PriceHistoryRow> priceHistoryRows = null,
+            bool updateCost = false, bool updateStock = false, bool updateDetails = false,
+            CancellationToken token = default)
         {
             _logger.LogInfo("Apply start");
             try
@@ -83,7 +104,7 @@ namespace Win7POS.Wpf.Import
                 if (rows == null || rows.Count == 0)
                     throw new InvalidOperationException(PosLocalization.T("import.missingAnalyzedRows"));
 
-                var expectedDiff = diffModel as ImportDiffResult;
+                var expectedDiff = diffModel as ImportAnalyzeUiResult;
                 if (expectedDiff == null)
                     throw new InvalidOperationException(PosLocalization.T("import.analyzeFirst"));
 
@@ -91,46 +112,46 @@ namespace Win7POS.Wpf.Import
                 {
                     InsertNew = insertNew,
                     UpdatePrice = updatePrice,
-                    UpdateName = updateName,
+                    UpdateName = updateName, UpdateCost = updateCost, UpdateStock = updateStock, UpdateDetails = updateDetails,
                     DryRun = dryRun
                 };
 
                 var opt = ResolveDbOptions(dbPath);
-                DbInitializer.EnsureCreated(opt);
-                var factory = new SqliteConnectionFactory(opt);
-                var products = new ProductRepository(factory);
-                var currentDiff = await new ImportDiffer(new ProductSnapshotLookupAdapter(products))
-                    .DiffAsync(rows, expectedDiff.Items.Count)
-                    .ConfigureAwait(false);
-                if (!DiffSummariesMatch(expectedDiff.Summary, currentDiff.Summary))
+                if (expectedDiff.Database != opt.DbPath || !ReferenceEquals(expectedDiff.RowsModel, rows) ||
+                    !options.SameFields(expectedDiff.Fields) || expectedDiff.ErrorCount != 0)
                     throw new InvalidOperationException(PosLocalization.T("import.previewStale"));
 
+                var factory = new SqliteConnectionFactory(opt);
                 string backupSummary = string.Empty;
-                if (!options.DryRun)
+                var apply = await Task.Run(async () =>
                 {
-                    try
+                    using (expectedDiff.File.Verify(token))
                     {
-                        var backupPath = await CreateBackupBeforeApplyAsync(opt.DbPath).ConfigureAwait(false);
-                        if (!string.IsNullOrWhiteSpace(backupPath))
+                        if (!options.DryRun)
+                        {
+                            var backupPath = Path.Combine(AppPaths.BackupsDirectory,
+                                "import_preapply_" + Guid.NewGuid().ToString("N") + ".db");
+                            try { await BackupAsync(factory, backupPath).ConfigureAwait(false); }
+                            catch (Exception ex)
+                            {
+                                throw new InvalidOperationException(PosLocalization.T("import.backupNotCreated"), ex);
+                            }
                             backupSummary = PosLocalization.F("import.backupCreated", backupPath);
+                        }
+                        var useSheets = options.UpdateDetails || expectedDiff.NewCount > 0;
+                        try
+                        {
+                            return await new ProductImportApplyService(factory).ApplyAsync(rows, options,
+                                useSheets ? expectedDiff.DedicatedSuppliers : null,
+                                useSheets ? expectedDiff.DedicatedCategories : null,
+                                expectedDiff.PriceHistoryRows, expectedDiff.Diff, token).ConfigureAwait(false);
+                        }
+                        catch (ImportPreviewChangedException ex)
+                        {
+                            throw new InvalidOperationException(PosLocalization.T("import.previewStale"), ex);
+                        }
                     }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Backup pre-import failed");
-                        backupSummary = PosLocalization.T("import.backupNotCreated");
-                    }
-                }
-
-                var apply = await new ProductImportApplyService(factory)
-                    .ApplyAsync(
-                        rows,
-                        options,
-                        dedicatedSuppliers,
-                        dedicatedCategories,
-                        priceHistoryRows).ConfigureAwait(false);
-                if (apply.ErrorsCount > 0)
-                    throw new InvalidOperationException(PosLocalization.T("import.applyRowErrors"));
-
+                }, token).ConfigureAwait(false);
                 var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var details = AuditDetails.Kv(
                     ("csvPath", string.Empty),
@@ -143,7 +164,11 @@ namespace Win7POS.Wpf.Import
                     ("appliedUpdated", apply.AppliedUpdated.ToString()),
                     ("noChange", apply.NoChange.ToString()),
                     ("errors", apply.ErrorsCount.ToString()));
-                await _audit.AppendAsync(opt, ts, AuditActions.ImportApply, details).ConfigureAwait(false);
+                if (!dryRun)
+                {
+                    try { await _audit.AppendAsync(opt, ts, AuditActions.ImportApply, details).ConfigureAwait(false); }
+                    catch (Exception ex) { _logger.LogError(ex, "Committed import audit failed"); }
+                }
 
                 var summary = BuildApplySummary(opt.DbPath, options, apply);
                 if (!string.IsNullOrWhiteSpace(backupSummary))
@@ -151,7 +176,7 @@ namespace Win7POS.Wpf.Import
 
                 var result = new ImportApplyUiResult
                 {
-                    Success = true,
+                    Success = true, Applied = apply,
                     Summary = summary
                 };
                 _logger.LogInfo("Apply end: success, changed=" + apply.ChangedBarcodes.Count);
@@ -164,19 +189,8 @@ namespace Win7POS.Wpf.Import
             }
         }
 
-        private static bool DiffSummariesMatch(ImportDiffSummary expected, ImportDiffSummary current)
-        {
-            if (expected == null || current == null) return false;
-            return expected.NewProduct == current.NewProduct &&
-                expected.UpdatePrice == current.UpdatePrice &&
-                expected.UpdateName == current.UpdateName &&
-                expected.UpdateBoth == current.UpdateBoth &&
-                expected.NoChange == current.NoChange &&
-                expected.InvalidRow == current.InvalidRow;
-        }
-
         /// <summary>Carica CSV o XLSX e restituisce parse + fogli dedicati (per XLSX).</summary>
-        private static async Task<ParsedImportSource> LoadParseResultAsync(string filePath)
+        private static async Task<ParsedImportSource> LoadParseResultAsync(string filePath, CancellationToken token)
         {
             if (string.IsNullOrWhiteSpace(filePath))
                 throw new InvalidOperationException("Missing file path.");
@@ -186,8 +200,7 @@ namespace Win7POS.Wpf.Import
             var ext = Path.GetExtension(filePath).ToLowerInvariant();
             if (ext == ".csv")
             {
-                var content = await ReadAllTextCompatAsync(filePath).ConfigureAwait(false);
-                var parse = CsvImportParser.Parse(content);
+                var parse = CsvImportParser.ParseLines(File.ReadLines(filePath, new UTF8Encoding(false, true)), token);
                 return new ParsedImportSource
                 {
                     Parse = parse,
@@ -232,9 +245,11 @@ namespace Win7POS.Wpf.Import
                     ArticleCode = p.ArticleCode ?? string.Empty,
                     Name = p.Name ?? string.Empty,
                     Name2 = p.Name2 ?? string.Empty,
-                    UnitPrice = p.RetailPrice >= 0 ? p.RetailPrice : 0,
-                    Cost = p.PurchasePrice,
-                    Stock = p.StockQty,
+                    LineNumber = p.LineNumber, HasPrice = p.HasRetailPrice,
+                    UnitPrice = p.RetailPrice, PurchaseOld = p.PurchaseOld, RetailOld = p.RetailOld,
+                    Cost = p.HasPurchasePrice ? (int?)p.PurchasePrice : null,
+                    Stock = p.HasStock ? (decimal?)p.StockQty : null,
+                    SupplierId = p.SupplierId, CategoryId = p.CategoryId,
                     SupplierName = p.SupplierName ?? string.Empty,
                     CategoryName = p.CategoryName ?? string.Empty
                 });
@@ -242,66 +257,11 @@ namespace Win7POS.Wpf.Import
             return list;
         }
 
-        private static async Task<CsvParseResult> LoadCsvAsync(string csvPath)
-        {
-            if (string.IsNullOrWhiteSpace(csvPath))
-                throw new InvalidOperationException("Missing CSV path.");
-            if (!File.Exists(csvPath))
-                throw new FileNotFoundException("CSV file not found.", csvPath);
-
-            var content = await ReadAllTextCompatAsync(csvPath).ConfigureAwait(false);
-            return CsvImportParser.Parse(content);
-        }
-
-        private static async Task<string> ReadAllTextCompatAsync(string path)
-        {
-            using (var sr = new StreamReader(path, Encoding.UTF8))
-                return await sr.ReadToEndAsync().ConfigureAwait(false);
-        }
-
         private static PosDbOptions ResolveDbOptions(string dbPath)
         {
             if (string.IsNullOrWhiteSpace(dbPath))
                 return PosDbOptions.ForPath(AppPaths.DbPath);
             return PosDbOptions.ForPath(dbPath);
-        }
-
-        private static IReadOnlyList<ImportRow> UniqueRows(IReadOnlyList<ImportRow> rows)
-        {
-            var rowsByBarcode = new Dictionary<string, ImportRow>(StringComparer.OrdinalIgnoreCase);
-            var barcodeOrder = new List<string>();
-            foreach (var row in rows)
-            {
-                if (row == null) continue;
-                var barcode = (row.Barcode ?? string.Empty).Trim();
-                if (barcode.Length == 0) continue;
-                if (!rowsByBarcode.ContainsKey(barcode))
-                    barcodeOrder.Add(barcode);
-                rowsByBarcode[barcode] = row;
-            }
-
-            return barcodeOrder.Select(barcode => rowsByBarcode[barcode]).ToList();
-        }
-
-        /// <summary>
-        /// Crea un backup pre-apply best-effort.
-        /// Nota: la retention automatica dei backup non e` gestita qui ed e` fuori scope per questa patch.
-        /// </summary>
-        private async Task<string> CreateBackupBeforeApplyAsync(string sourceDbPath)
-        {
-            if (string.IsNullOrWhiteSpace(sourceDbPath))
-                return string.Empty;
-
-            AppPaths.EnsureCreated();
-            var fileName = "import_preapply_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".db";
-            var backupPath = Path.Combine(AppPaths.BackupsDirectory, fileName);
-            var dir = Path.GetDirectoryName(backupPath);
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
-
-            await Task.Run(() => File.Copy(sourceDbPath, backupPath, true)).ConfigureAwait(false);
-            _logger.LogInfo("Import pre-apply backup created: " + backupPath);
-            return backupPath;
         }
 
         private static string DescribeSheetState(bool hasSheet, bool hasFunctionalRows)
@@ -407,6 +367,7 @@ namespace Win7POS.Wpf.Import
                     apply.SupplierNameOverwrittenCount,
                     apply.CategoryNameOverwrittenCount));
             }
+            sb.AppendLine(PosLocalization.F("import.historyDuplicates", apply.PriceHistoryDuplicates));
             sb.AppendLine(PosLocalization.F("import.summaryChangedBarcodes", apply.ChangedBarcodes.Count));
             return sb.ToString().TrimEnd();
         }
@@ -421,7 +382,58 @@ namespace Win7POS.Wpf.Import
         public int ErrorCount { get; set; }
         public List<object> Items { get; } = new List<object>();
         public object RowsModel { get; set; }
-        public object DiffModel { get; set; }
+        public object DiffModel => this;
+        internal ImportDiffResult Diff { get; set; }
+        internal ImportSource File { get; set; }
+        internal string Database { get; set; }
+        internal ImportApplyOptions Fields { get; set; }
+        internal IReadOnlyList<ImportParseError> Errors { get; set; }
+        public int Total { get; set; }
+        public int DuplicateCount { get; set; }
+        public int PreviewCount => Errors.Count + ((IReadOnlyList<ImportRow>)RowsModel).Count;
+
+        public IEnumerable<object> Page(int start, int count)
+        {
+            var rows = (IReadOnlyList<ImportRow>)RowsModel;
+            for (int n = start; n < PreviewCount && n - start < count; n++)
+            {
+                if (n < Errors.Count)
+                {
+                    var error = Errors[n];
+                    yield return new ImportDiffItem { LineNumber = error.LineNumber, Kind = ImportDiffKind.InvalidRow,
+                        Details = ImportFeedback.Error(error) };
+                    continue;
+                }
+                int index = n - Errors.Count;
+                var row = rows[index];
+                var item = index < Diff.Items.Count ? Diff.Items[index] : ImportDiffer.Describe(row, Diff.Baseline, Fields);
+                Diff.Baseline.TryGetValue(row.Barcode, out var old);
+                item.Details = item.Kind == ImportDiffKind.InvalidRow
+                    ? PosLocalization.T("import.invalidRow") : DescribeFields(row, old);
+                yield return item;
+            }
+        }
+
+        private string DescribeFields(ImportRow row, ProductSnapshot old)
+        {
+            var parts = new List<string>();
+            void Field(string label, object before, object value, bool enabled)
+            {
+                if (value == null || value.ToString() == "" || Equals(before, value)) return;
+                var update = old == null ? Fields.InsertNew : enabled;
+                parts.Add(ImportFeedback.Label(label) + " " + (before ?? "—") + (update ? " → " : " × ") + value);
+            }
+            Field("Name", old?.Name, row.Name, Fields.UpdateName);
+            Field("Retail", old?.UnitPrice, row.HasPrice ? (long?)row.UnitPrice : null, Fields.UpdatePrice);
+            Field("Cost", old?.Cost, row.Cost, Fields.UpdateCost);
+            Field("Stock", old?.Stock, row.Stock, Fields.UpdateStock);
+            Field("Article", old?.ArticleCode, row.ArticleCode, Fields.UpdateDetails);
+            Field("Name2", old?.Name2, row.Name2, Fields.UpdateDetails);
+            Field("Supplier", old?.SupplierName, row.SupplierName, Fields.UpdateDetails);
+            Field("Category", old?.CategoryName, row.CategoryName, Fields.UpdateDetails);
+            if (!string.IsNullOrEmpty(row.BlankFields)) parts.Add("∅ " + string.Join(", ", row.BlankFields.Split(',').Select(x => ImportFeedback.Label(x.Trim()))));
+            return string.Join(" · ", parts);
+        }
         public IReadOnlyList<Core.ImportDb.SupplierRow> DedicatedSuppliers { get; set; }
         public IReadOnlyList<Core.ImportDb.CategoryRow> DedicatedCategories { get; set; }
         public IReadOnlyList<Core.ImportDb.PriceHistoryRow> PriceHistoryRows { get; set; }
@@ -430,6 +442,7 @@ namespace Win7POS.Wpf.Import
     public sealed class ImportApplyUiResult
     {
         public string Summary { get; set; } = string.Empty;
+        public ImportApplyResult Applied { get; set; }
         public bool Success { get; set; }
     }
 

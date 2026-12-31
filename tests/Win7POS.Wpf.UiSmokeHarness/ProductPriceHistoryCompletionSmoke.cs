@@ -12,9 +12,14 @@ using System.Windows.Threading;
 using Dapper;
 using Win7POS.Core;
 using Win7POS.Core.Models;
+using Win7POS.Core.Import;
 using Win7POS.Data;
 using Win7POS.Data.Repositories;
 using Win7POS.Wpf.Products;
+using Win7POS.Wpf.Pos;
+using Win7POS.Wpf.Chrome;
+using Win7POS.Wpf.Import;
+using Win7POS.Wpf.Infrastructure;
 using Win7POS.Wpf.Localization;
 
 namespace Win7POS.Wpf.UiSmokeHarness
@@ -24,6 +29,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
         internal static async Task RunAsync(List<string> lines)
         {
             var failures = new List<string>();
+            await CheckAsync(lines, failures, "editor_prices_and_scanned_cart", CheckEditorPricesAsync);
             await CheckAsync(lines, failures, "history_ui_int64", CheckInt64Async);
             foreach (var invalid in new[] { "abc", "-1", "2147483648" })
             {
@@ -38,6 +44,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await CheckAsync(lines, failures, "service_rollback_retry_focus", CheckServiceFailureAsync);
             await CheckAsync(lines, failures, "double_confirm_loading_refresh", CheckDoubleConfirmAsync);
             await CheckAsync(lines, failures, "field_localization_four_languages", CheckLocalizationAsync);
+            await CheckAsync(lines, failures, "catalog_four_dialogs_six_simulated_work_areas", CheckCatalogWindowsAsync);
             Require(failures.Count == 0, string.Join(" | ", failures));
         }
 
@@ -249,6 +256,57 @@ namespace Win7POS.Wpf.UiSmokeHarness
             }
         }
 
+        private static async Task CheckEditorPricesAsync()
+        {
+            var fixture = await CreateAsync("CATALOG-CLP-EDITOR");
+            var product = await fixture.Products.GetDetailsByIdAsync(fixture.Id);
+            var service = new ProductsWorkflowService();
+            foreach (var mode in new[] { ProductEditMode.New, ProductEditMode.Duplicate })
+            {
+                var draft = new ProductEditViewModel(mode, mode == ProductEditMode.New ? null : product, service)
+                {
+                    Barcode = "DRAFT-CLP", ProductName = "Tazza", PriceText = "1.991", PurchasePriceText = ""
+                };
+                Require(draft.IsValid && draft.PurchasePriceMinor == 995 && draft.ProposedCostText.Length > 0, "missing cost estimate");
+                draft.PurchasePriceText = "0";
+                Require(draft.IsValid && draft.PurchasePriceMinor == 0 && draft.ProposedCostText == "", "explicit zero estimated");
+                draft.PurchasePriceText = "abc";
+                Require(!draft.IsValid && draft.ProposedCostText == "", "invalid purchase estimated");
+            }
+
+            var edit = new ProductEditViewModel(ProductEditMode.Edit, product, service);
+            foreach (var invalid in new[] { "", "abc", "-1", "1.99.0", "2147483648" })
+            {
+                edit.PriceText = invalid;
+                Require(!edit.ConfirmCommand.CanExecute(null) && edit.PriceError.Length > 0, "invalid retail allowed");
+                edit.PriceText = "1,990";
+                edit.PurchasePriceText = invalid;
+                Require(!edit.ConfirmCommand.CanExecute(null) && edit.PurchasePriceError.Length > 0, "invalid cost allowed");
+                edit.PurchasePriceText = "100";
+            }
+            var checkout = new PosWorkflowService();
+            using (var pos = new PosViewModel(checkout))
+            {
+                pos.ApplyDiscountSnapshot(await checkout.AddByBarcodeAsync(fixture.Barcode));
+                var closed = new TaskCompletionSource<bool>();
+                var before = OutboxCount(fixture.Factory);
+                edit.RequestClose += saved => closed.TrySetResult(saved);
+                edit.ConfirmCommand.Execute(null);
+                edit.ConfirmCommand.Execute(null);
+                Require(await Task.WhenAny(closed.Task, Task.Delay(10000)) == closed.Task && await closed.Task, "save did not complete");
+                Require((await fixture.Products.GetDetailsByIdAsync(fixture.Id)).UnitPrice == 1990 &&
+                    HistoryCount(fixture.Factory, fixture.Barcode) == 1 && OutboxCount(fixture.Factory) == before + 1,
+                    "editor repeated save or lost price");
+                Require(pos.CartItems.Single(x => x.Barcode == fixture.Barcode).UnitPrice == 200, "editor repriced cart");
+                await fixture.Vm.LoadAsync();
+                fixture.Vm.NewRetailText = "2500";
+                fixture.Vm.ApplyNewPricesCommand.Execute(null);
+                await WaitForIdleAsync(fixture.Vm);
+                Require((await fixture.Products.GetDetailsByIdAsync(fixture.Id)).UnitPrice == 2500 &&
+                    pos.CartItems.Single(x => x.Barcode == fixture.Barcode).UnitPrice == 200, "history repriced cart");
+            }
+        }
+
         private static async Task CheckDoubleConfirmAsync()
         {
             var fixture = await CreateAsync("HISTORY-U1-DOUBLE");
@@ -272,6 +330,89 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await WaitForIdleAsync(fixture.Vm);
             Require(HistoryCount(fixture.Factory, fixture.Barcode) == 2 && OutboxCount(fixture.Factory) == before + 2 && fixture.Vm.NewRetailText == "" && fixture.Vm.NewPurchaseText == "",
                 "double confirm duplicated effects or lost completion");
+        }
+
+        private static async Task CheckCatalogWindowsAsync()
+        {
+            var fixture = await CreateAsync("CATALOG-WINDOWS");
+            var product = await fixture.Products.GetDetailsByIdAsync(fixture.Id);
+            var original = PosLocalization.Current.CurrentLanguage;
+            var owner = new Window { Width = 900, Height = 640, ShowInTaskbar = false };
+            try
+            {
+                owner.Show();
+                var supplier = new SupplierExcelImportDialog(() => true);
+                var wizard = (SupplierExcelImportViewModel)supplier.DataContext;
+                wizard.StepIndex = 2;
+                wizard.EditableRows.Add(new SupplierImportEditableRow { Barcode = "00123", RetailPrice = "1.99.0" });
+                var edit = new ProductEditViewModel(ProductEditMode.Edit, product, new ProductsWorkflowService());
+                foreach (var dialog in new DialogShellWindow[]
+                {
+                    new ImportDataDialog(), supplier, new ProductEditDialog(edit), new ProductPriceHistoryDialog(fixture.Vm)
+                })
+                {
+                    try
+                    {
+                        dialog.Owner = owner;
+                        dialog.Show();
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        if (dialog is ProductPriceHistoryDialog) await WaitForIdleAsync(fixture.Vm);
+                        var root = (FrameworkElement)dialog.DialogContent;
+                        var cancel = Descendants(root).OfType<Button>().Single(b => b.IsCancel && b.IsVisible);
+                        Require(cancel.IsEnabled && cancel.Focusable && cancel.IsTabStop, dialog.Title + " keyboard close");
+                        dialog.Activate();
+                        cancel.Focus();
+                        Keyboard.Focus(cancel);
+                        Require(cancel.IsKeyboardFocusWithin || FocusManager.GetFocusedElement(dialog) == cancel, dialog.Title + " focus");
+                        if (dialog.UseModalOverlay)
+                        {
+                            var card = ((Panel)dialog.Content).Children.OfType<Border>().Single();
+                            var host = (FrameworkElement)dialog.Content;
+                            var middle = card.TranslatePoint(new Point(card.ActualWidth / 2, card.ActualHeight / 2), host);
+                            Require(Math.Abs(middle.X - host.ActualWidth / 2) <= 2 && Math.Abs(middle.Y - host.ActualHeight / 2) <= 2,
+                                dialog.Title + " overlay not centered");
+                        }
+                        // Simulate the available DIP viewport, without changing the runner DPI or screen.
+                        int sample = 0;
+                        foreach (var width in new[] { 1024, 1366 })
+                        foreach (var scale in new[] { 1.0, 1.25, 2.0 })
+                        {
+                            PosLocalization.Current.SetLanguage(new[] { "it", "es", "en", "zh-CN" }[sample++ % 4]);
+                            // MonitorHelper rounds positions in native pixels. Convert
+                            // the constrained rectangle to DIP only for the WPF content.
+                            var work = new Rect(-width, 0, width, 728);
+                            var proposed = new Rect(0, 0, Math.Round(dialog.ActualWidth * scale),
+                                Math.Round(dialog.ActualHeight * scale));
+                            var bounds = MonitorHelper.ConstrainToWorkArea(proposed, work, true);
+                            Require(work.Contains(bounds) &&
+                                Math.Abs(bounds.X + bounds.Width / 2 - (work.X + work.Width / 2)) <= 0.5 &&
+                                Math.Abs(bounds.Y + bounds.Height / 2 - (work.Y + work.Height / 2)) <= 0.5, dialog.Title + " work area");
+                            root.MaxWidth = Math.Min(bounds.Width / scale, work.Width / scale - 48) - 50;
+                            root.MaxHeight = Math.Min(bounds.Height / scale, work.Height / scale - 48) - 30;
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            root.UpdateLayout();
+                            if (dialog is ProductPriceHistoryDialog)
+                            {
+                                var controls = Descendants(root).OfType<FrameworkElement>().Where(x =>
+                                    x is TextBox || (x is Button b && ReferenceEquals(b.Command, fixture.Vm.ApplyNewPricesCommand)));
+                                foreach (var control in controls)
+                                {
+                                    var priceBounds = control.TransformToAncestor(root).TransformBounds(new Rect(control.RenderSize));
+                                    Require(priceBounds.Width > 0 && priceBounds.X >= -1 && priceBounds.Right <= root.ActualWidth + 1,
+                                        "history input or action exceeds viewport " + width + "@" + scale);
+                                }
+                            }
+                            var footer = cancel.TransformToAncestor(root).TransformBounds(new Rect(cancel.RenderSize));
+                            var body = Descendants(root).OfType<ScrollViewer>().FirstOrDefault(x => x.ActualHeight > 0 && x.IsVisible);
+                            Require(footer.Width > 0 && footer.Height > 0 && footer.X >= -1 && footer.Y >= -1 &&
+                                footer.Right <= root.ActualWidth + 1 && footer.Bottom <= root.ActualHeight + 1 &&
+                                body != null && body.ViewportHeight > 0, dialog.Title + " footer/body " + width + "@" + scale);
+                        }
+                    }
+                    finally { dialog.Close(); }
+                }
+            }
+            finally { owner.Close(); PosLocalization.Current.SetLanguage(original); }
         }
 
         private static async Task CheckLocalizationAsync()
@@ -369,7 +510,12 @@ namespace Win7POS.Wpf.UiSmokeHarness
         {
             string result;
             try { await run(); result = name + "=PASS"; }
-            catch (Exception ex) { result = name + "=FAIL " + ex.Message; failures.Add(result); }
+            catch (Exception ex)
+            {
+                TypedQaDiagnosticWriter.RecordException(ex);
+                result = name + "=FAIL " + ex.Message;
+                failures.Add(result);
+            }
             lines.Add(result);
             File.AppendAllText(Path.Combine(AppPaths.DataDirectory, "price-history-completion.txt"), result + Environment.NewLine);
         }

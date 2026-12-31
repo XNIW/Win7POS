@@ -257,7 +257,7 @@ namespace Win7POS.Wpf.Products
                 {
                     await sw.WriteLineAsync(
                         Escape(d.Barcode) + ";" + Escape(d.Name) + ";" + Escape(d.ArticleCode) + ";" + Escape(d.Name2) + ";" +
-                        d.UnitPrice + ";" + d.PurchasePrice + ";" + d.StockQty + ";" + Escape(d.SupplierName) + ";" + Escape(d.CategoryName)).ConfigureAwait(false);
+                        d.UnitPrice + ";" + d.PurchasePrice + ";" + d.StockQty.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";" + Escape(d.SupplierName) + ";" + Escape(d.CategoryName)).ConfigureAwait(false);
                 }
             }
             _logger.LogInfo("Export CSV single file completed: " + csvFilePath);
@@ -279,6 +279,8 @@ namespace Win7POS.Wpf.Products
                 Name = d.Name ?? "",
                 Name2 = d.Name2 ?? "",
                 PurchasePrice = d.PurchasePrice,
+                PurchaseOld = d.PurchaseOld,
+                RetailOld = d.RetailOld,
                 RetailPrice = d.UnitPrice,
                 SupplierId = d.SupplierId,
                 SupplierName = d.SupplierName ?? "",
@@ -396,7 +398,9 @@ namespace Win7POS.Wpf.Products
         private static string Escape(string s)
         {
             var value = SanitizeCsvFormula(s ?? string.Empty);
-            return value.Replace(";", ",");
+            return value.IndexOfAny(new[] { ';', ',', '"' }) >= 0
+                ? "\"" + value.Replace("\"", "\"\"") + "\""
+                : value;
         }
 
         private static string SanitizeCsvFormula(string value)
@@ -514,9 +518,14 @@ namespace Win7POS.Wpf.Products
                     name2,
                     stockReason),
                 ProductWriteOrigin.LocalUserSave).ConfigureAwait(false);
-            CatalogEvents.RaiseCatalogChanged(b);
-            if (!string.Equals(before.Barcode, b, StringComparison.Ordinal))
+            // As in the history editor, the scanned line owns its sale price.
+            if (string.Equals(before.Barcode, b, StringComparison.Ordinal))
+                CatalogEvents.AdvanceRevision();
+            else
+            {
+                CatalogEvents.RaiseCatalogChanged(b);
                 CatalogEvents.RaiseCatalogChanged(before.Barcode);
+            }
             SignalArticleMutationSync();
             await _audit.AppendAsync(_options, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), AuditActions.ProductUpdate, AuditDetails.Kv(("productId", productId.ToString()), ("barcode", b))).ConfigureAwait(false);
         }

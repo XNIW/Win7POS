@@ -1,14 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using Win7POS.Core.Import;
 using Win7POS.Core.ImportDb;
 using Win7POS.Data.Adapters;
+using Win7POS.Data.Repositories;
 
 namespace Win7POS.Data.Import
 {
+    public sealed class ImportPreviewChangedException : InvalidOperationException { }
+
     public sealed class ProductImportApplyService
     {
         private readonly SqliteConnectionFactory _factory;
@@ -23,14 +27,50 @@ namespace Win7POS.Data.Import
             ImportApplyOptions options,
             IReadOnlyList<SupplierRow> dedicatedSuppliers = null,
             IReadOnlyList<CategoryRow> dedicatedCategories = null,
-            IReadOnlyList<PriceHistoryRow> priceHistoryRows = null)
+            IReadOnlyList<PriceHistoryRow> priceHistoryRows = null,
+            ImportDiffResult expected = null,
+            CancellationToken cancellationToken = default)
         {
-            options = options ?? new ImportApplyOptions();
+            var fields = options?.Copy() ?? new ImportApplyOptions();
+            await CatalogMutationGate.Instance.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await ApplyBatchAsync(rows, fields, dedicatedSuppliers, dedicatedCategories,
+                    priceHistoryRows, expected, cancellationToken).ConfigureAwait(false);
+            }
+            finally { CatalogMutationGate.Instance.Release(); }
+        }
+
+        public static bool TryDescribeWriteFailure(Exception failure, out string context, out int code)
+        {
+            code = 0;
+            context = (failure?.Message ?? "").Split(':')[0];
+            if (!(failure?.InnerException is Microsoft.Data.Sqlite.SqliteException sql) ||
+                !(context.StartsWith("PriceHistory ", StringComparison.Ordinal) ||
+                  context.StartsWith("Product row ", StringComparison.Ordinal))) return false;
+            code = sql.SqliteExtendedErrorCode;
+            return true;
+        }
+
+        private async Task<ImportApplyResult> ApplyBatchAsync(
+            IReadOnlyList<ImportRow> rows, ImportApplyOptions options,
+            IReadOnlyList<SupplierRow> dedicatedSuppliers, IReadOnlyList<CategoryRow> dedicatedCategories,
+            IReadOnlyList<PriceHistoryRow> priceHistoryRows, ImportDiffResult expected,
+            CancellationToken cancellationToken)
+        {
+            rows = rows ?? Array.Empty<ImportRow>();
+            cancellationToken.ThrowIfCancellationRequested();
             using (var conn = _factory.Open())
             using (var tx = conn.BeginTransaction())
             {
                 try
                 {
+                    var lookup = new ProductSnapshotLookupAdapter(conn, tx);
+                    var current = await lookup.GetByBarcodesAsync(rows.Select(r => r.Barcode)).ConfigureAwait(false);
+                    if (expected != null && (expected.Baseline == null || current.Count != expected.Baseline.Count ||
+                        expected.Baseline.Any(pair => !current.TryGetValue(pair.Key, out var item) || !pair.Value.Matches(item))))
+                        throw new ImportPreviewChangedException();
+
                     var usableSuppliers = (dedicatedSuppliers ?? Array.Empty<SupplierRow>())
                         .Where(r => r != null && !string.IsNullOrWhiteSpace(r.Name))
                         .ToList();
@@ -62,10 +102,15 @@ namespace Win7POS.Data.Import
                         Name = CategorySupplierResolver.Normalize(r.Name)
                     })).ConfigureAwait(false);
 
-                    if (!options.DryRun && usableSuppliers.Count > 0)
+                    if (supplierOverwrites + categoryOverwrites != 0)
+                        throw new InvalidOperationException("Catalog ID conflicts with an existing name.");
+
+                    // Run exactly the same SQL for simulation, then roll back the transaction.
+                    if (usableSuppliers.Count > 0)
                     {
                         foreach (var r in usableSuppliers)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             await conn.ExecuteAsync(
                                 @"INSERT INTO suppliers(id, name, is_active)
 VALUES(@Id, @Name, 1)
@@ -79,10 +124,11 @@ WHERE suppliers.remote_supplier_id IS NULL;",
                         }
                     }
 
-                    if (!options.DryRun && usableCategories.Count > 0)
+                    if (usableCategories.Count > 0)
                     {
                         foreach (var r in usableCategories)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             await conn.ExecuteAsync(
                                 @"INSERT INTO categories(id, name, is_active)
 VALUES(@Id, @Name, 1)
@@ -97,18 +143,19 @@ WHERE categories.remote_category_id IS NULL;",
                     }
 
                     var resolver = new CategorySupplierResolver(conn, tx, usableSuppliers, usableCategories);
-                    IProductUpserter upserter = new ProductUpserterAdapter(conn, tx, resolver);
-                    var lookup = new ProductSnapshotLookupAdapter(conn, tx);
-                    var applier = new ImportApplier(upserter, lookup);
-                    var result = await applier.ApplyAsync(rows, options).ConfigureAwait(false);
-
-                    if (result.ErrorsCount > 0)
+                    var upserter = new ProductUpserterAdapter(conn, tx, resolver)
                     {
-                        tx.Rollback();
-                        throw new InvalidOperationException("Apply failed with row errors.");
-                    }
-
-                    var priceHistory = await InsertPriceHistoryAsync(conn, tx, priceHistoryRows).ConfigureAwait(false);
+                        Baseline = current,
+                        RestoredHistory = new HashSet<string>((priceHistoryRows ?? Array.Empty<PriceHistoryRow>())
+                            .Where(r => r != null && !string.IsNullOrWhiteSpace(r.Timestamp))
+                            .Select(r => r.ProductBarcode + ":" + r.Type))
+                    };
+                    var applier = new ImportApplier(upserter, lookup);
+                    var write = options.Copy();
+                    write.DryRun = false;
+                    var result = await applier.ApplyAsync(rows, write, cancellationToken, current).ConfigureAwait(false);
+                    var priceHistory = await InsertPriceHistoryAsync(conn, tx, priceHistoryRows, cancellationToken).ConfigureAwait(false);
+                    result.PriceHistoryDuplicates = priceHistory.Duplicates;
                     result.PriceHistoryInserted = priceHistory.Inserted;
                     result.PriceHistorySkipped = priceHistory.Skipped;
                     result.SuppliersFromSheet = resolver.SuppliersFromSheet;
@@ -120,6 +167,7 @@ WHERE categories.remote_category_id IS NULL;",
                     result.SupplierNameOverwrittenCount = supplierOverwrites;
                     result.CategoryNameOverwrittenCount = categoryOverwrites;
 
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (options.DryRun) tx.Rollback();
                     else tx.Commit();
                     return result;
@@ -135,13 +183,14 @@ WHERE categories.remote_category_id IS NULL;",
         private static async Task<PriceHistoryInsertResult> InsertPriceHistoryAsync(
             Microsoft.Data.Sqlite.SqliteConnection conn,
             Microsoft.Data.Sqlite.SqliteTransaction tx,
-            IReadOnlyList<PriceHistoryRow> rows)
+            IReadOnlyList<PriceHistoryRow> rows, CancellationToken token)
         {
             var result = new PriceHistoryInsertResult();
             if (rows == null || rows.Count == 0) return result;
 
             foreach (var row in rows)
             {
+                token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(row?.ProductBarcode) || string.IsNullOrWhiteSpace(row.Timestamp))
                 {
                     result.Skipped++;
@@ -151,8 +200,10 @@ WHERE categories.remote_category_id IS NULL;",
                 try
                 {
                     var affected = await conn.ExecuteAsync(@"
-INSERT OR IGNORE INTO product_price_history(barcode, timestamp, type, old_price, new_price, source)
-VALUES(@Barcode, @Timestamp, @Type, @OldPrice, @NewPrice, @Source)",
+INSERT INTO product_price_history(barcode, timestamp, type, old_price, new_price, source)
+SELECT @Barcode, @Timestamp, @Type, @OldPrice, @NewPrice, @Source
+WHERE EXISTS(SELECT 1 FROM products WHERE barcode=@Barcode)
+ON CONFLICT(barcode,timestamp,type,new_price,coalesce(source,'')) DO NOTHING",
                         new
                         {
                             Barcode = row.ProductBarcode,
@@ -164,11 +215,13 @@ VALUES(@Barcode, @Timestamp, @Type, @OldPrice, @NewPrice, @Source)",
                         }, tx).ConfigureAwait(false);
 
                     if (affected > 0) result.Inserted++;
+                    else if (await conn.ExecuteScalarAsync<int>("SELECT EXISTS(SELECT 1 FROM products WHERE barcode=@ProductBarcode)", row, tx).ConfigureAwait(false) == 1)
+                        result.Duplicates++;
                     else result.Skipped++;
                 }
-                catch
+                catch (Microsoft.Data.Sqlite.SqliteException ex)
                 {
-                    result.Skipped++;
+                    throw new InvalidOperationException("PriceHistory " + row.ProductBarcode + ": " + ex.Message, ex);
                 }
             }
 
@@ -193,6 +246,9 @@ VALUES(@Barcode, @Timestamp, @Type, @OldPrice, @NewPrice, @Source)",
                 if (row == null) continue;
                 var normalized = CategorySupplierResolver.Normalize(row.Name);
                 if (normalized.Length == 0) continue;
+                if (row.Id <= 0 || (finalById.TryGetValue(row.Id, out var other) &&
+                    !string.Equals(other, normalized, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Conflicting " + tableName + " ID " + row.Id);
                 finalById[row.Id] = normalized;
             }
 
@@ -263,6 +319,7 @@ VALUES(@Barcode, @Timestamp, @Type, @OldPrice, @NewPrice, @Source)",
 
         private sealed class PriceHistoryInsertResult
         {
+            public int Duplicates { get; set; }
             public int Inserted { get; set; }
             public int Skipped { get; set; }
         }

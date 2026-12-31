@@ -12,6 +12,8 @@ public sealed class SupplierImportInputBoundsTests
     [DataRow("purchasePrice", "2147483647.1")]
     [DataRow("retailPrice", "9223372036854775808")]
     [DataRow("retailPrice", "9223372036854775807.1")]
+    [DataRow("purchasePrice", "1.99.0")]
+    [DataRow("retailPrice", "19 90")]
     [DataRow("purchasePrice", "NaN")]
     [DataRow("retailPrice", "Infinity")]
     [DataRow("purchasePrice", "-Infinity")]
@@ -50,6 +52,9 @@ public sealed class SupplierImportInputBoundsTests
     }
 
     [TestMethod]
+    [DataRow("1.990", "1990")]
+    [DataRow("1,990", "1990")]
+    [DataRow("1990", "1990")]
     [DataRow("12.5", "12")]
     [DataRow("1.234,56", "1235")]
     [DataRow("1,234.56", "1235")]

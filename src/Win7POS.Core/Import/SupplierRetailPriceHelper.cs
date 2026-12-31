@@ -30,7 +30,8 @@ namespace Win7POS.Core.Import
         {
             if (double.IsNaN(markupPercent) || double.IsInfinity(markupPercent) ||
                 !SupplierImportAnalyzer.TryParsePrice(purchasePrice, true, out _)) return null;
-            var purchase = SupplierImportAnalyzer.ParseNumber(purchasePrice);
+            var purchase = CatalogPrice.TryWhole(purchasePrice, true, out var whole)
+                ? (double?)whole : SupplierImportAnalyzer.ParseNumber(purchasePrice);
             if (!purchase.HasValue || purchase.Value <= 0) return null;
 
             var markedUp = purchase.Value * (1.0 + (markupPercent / 100.0));

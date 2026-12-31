@@ -3,7 +3,9 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
+using Win7POS.Core.Import;
 using System.Windows;
 using System.Windows.Input;
 using Microsoft.Win32;
@@ -39,7 +41,7 @@ namespace Win7POS.Wpf.Import
             set
             {
                 var next = value ?? string.Empty;
-                if (string.Equals(_selectedPath ?? string.Empty, next, StringComparison.Ordinal))
+                if (IsApplying || string.Equals(_selectedPath ?? string.Empty, next, StringComparison.Ordinal))
                     return;
                 _selectedPath = value ?? string.Empty;
                 InvalidateAnalyzeResult(PosLocalization.T("import.analyzeFirst"));
@@ -88,56 +90,43 @@ namespace Win7POS.Wpf.Import
             set
             {
                 _isBusy = value;
+                OnPropertyChanged(nameof(IsApplying));
+                OnPropertyChanged(nameof(CanChangeInput));
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CanApplyImport));
                 RaiseCanExecuteChanged();
             }
         }
 
-        public bool InsertNew
+        private CancellationTokenSource _analysis;
+        private const int PageSize = 200;
+        private int _offset;
+        private bool _updateCost, _updateStock, _updateDetails;
+        public bool IsApplying => IsBusy && _analysis == null;
+        public bool CanChangeInput => !IsApplying;
+        internal void CancelAnalysis() => _analysis?.Cancel();
+
+        private void ChangeField(ref bool field, bool value, [CallerMemberName] string property = null)
         {
-            get => _insertNew;
-            set
-            {
-                if (_insertNew == value) return;
-                _insertNew = value;
-                InvalidateAnalyzeResult(PosLocalization.T("import.analyzeFirst"));
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(CanApplyImport));
-            }
+            if (field == value || IsApplying) return;
+            field = value;
+            InvalidateAnalyzeResult(PosLocalization.T("import.analyzeFirst"));
+            OnPropertyChanged(property);
         }
 
-        public bool UpdatePrice
-        {
-            get => _updatePrice;
-            set
-            {
-                if (_updatePrice == value) return;
-                _updatePrice = value;
-                InvalidateAnalyzeResult(PosLocalization.T("import.analyzeFirst"));
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(CanApplyImport));
-            }
-        }
-
-        public bool UpdateName
-        {
-            get => _updateName;
-            set
-            {
-                if (_updateName == value) return;
-                _updateName = value;
-                InvalidateAnalyzeResult(PosLocalization.T("import.analyzeFirst"));
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(CanApplyImport));
-            }
-        }
+        public bool InsertNew { get => _insertNew; set => ChangeField(ref _insertNew, value); }
+        public bool UpdatePrice { get => _updatePrice; set => ChangeField(ref _updatePrice, value); }
+        public bool UpdateName { get => _updateName; set => ChangeField(ref _updateName, value); }
+        public bool UpdateCost { get => _updateCost; set => ChangeField(ref _updateCost, value); }
+        public bool UpdateStock { get => _updateStock; set => ChangeField(ref _updateStock, value); }
+        public bool UpdateDetails { get => _updateDetails; set => ChangeField(ref _updateDetails, value); }
 
         public bool DryRun
         {
             get => _dryRun;
             set
             {
+                if (_dryRun == value || IsApplying) return;
                 _dryRun = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(ApplyModeText));
@@ -148,7 +137,23 @@ namespace Win7POS.Wpf.Import
         public string DbPath => AppPaths.DbPath;
 
         public string ApplyModeText => PosLocalization.T(DryRun ? "import.modeDryRun" : "import.modeApply");
-        public bool CanApplyImport => !IsBusy && HasCurrentAnalyzeResult();
+        public bool CanApplyImport => !IsBusy && _preview?.ErrorCount == 0 && HasCurrentAnalyzeResult();
+        public ICommand NextPageCommand { get; }
+        public ICommand PreviousPageCommand { get; }
+        public string PageText => _preview == null ? "" : PosLocalization.F("import.page",
+            DiffItems.Count == 0 ? 0 : _offset + 1, _offset + DiffItems.Count, _preview.PreviewCount,
+            _preview.Total, _preview.DuplicateCount);
+
+        private void ShowPage(int start)
+        {
+            _offset = start;
+            DiffItems.Clear();
+            if (_preview != null)
+                foreach (var row in start == 0 ? _preview.Items : _preview.Page(start, PageSize)) DiffItems.Add(row);
+            OnPropertyChanged(nameof(PageText));
+            (PreviousPageCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            (NextPageCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
 
         public ICommand BrowseCommand { get; }
         public ICommand AnalyzeCommand { get; }
@@ -157,14 +162,12 @@ namespace Win7POS.Wpf.Import
         private readonly ImportWorkflowService _service = new ImportWorkflowService();
 
         // Cache last analyze result for Apply (unico per CSV e XLSX)
-        private object _lastDiffResult;
-        private object _lastParsedRows;
-        private System.Collections.Generic.IReadOnlyList<Win7POS.Core.ImportDb.SupplierRow> _lastDedicatedSuppliers;
-        private System.Collections.Generic.IReadOnlyList<Win7POS.Core.ImportDb.CategoryRow> _lastDedicatedCategories;
-        private System.Collections.Generic.IReadOnlyList<Win7POS.Core.ImportDb.PriceHistoryRow> _lastPriceHistoryRows;
+        private ImportAnalyzeUiResult _preview;
 
         public ImportViewModel()
         {
+            PreviousPageCommand = new RelayCommand(_ => ShowPage(_offset - PageSize), _ => _offset >= PageSize);
+            NextPageCommand = new RelayCommand(_ => ShowPage(_offset + PageSize), _ => _offset + PageSize < (_preview?.PreviewCount ?? 0));
             BrowseCommand = new RelayCommand(_ => Browse(), _ => !IsBusy);
             AnalyzeCommand = new AsyncRelayCommand(AnalyzeAsync, _ => !IsBusy);
             ApplyCommand = new AsyncRelayCommand(ApplyAsync, _ => CanApplyImport);
@@ -199,6 +202,9 @@ namespace Win7POS.Wpf.Import
                 return;
             }
 
+            if (IsBusy) return;
+            var fingerprint = BuildCurrentAnalyzeFingerprint();
+            _analysis = new CancellationTokenSource();
             IsBusy = true;
             Status = PosLocalization.T("import.analyzing");
             Summary = "";
@@ -213,18 +219,21 @@ namespace Win7POS.Wpf.Import
                     return;
                 }
 
-                var result = await _service.AnalyzeAsync(path).ConfigureAwait(true);
-                _lastParsedRows = result.RowsModel;
-                _lastDiffResult = result.DiffModel;
-                _lastDedicatedSuppliers = result.DedicatedSuppliers;
-                _lastDedicatedCategories = result.DedicatedCategories;
-                _lastPriceHistoryRows = result.PriceHistoryRows;
-                _lastAnalyzeFingerprint = BuildCurrentAnalyzeFingerprint();
-
+                var result = await _service.AnalyzeAsync(path, options: new ImportApplyOptions
+                {
+                    InsertNew = InsertNew, UpdateName = UpdateName, UpdatePrice = UpdatePrice,
+                    UpdateCost = UpdateCost, UpdateStock = UpdateStock, UpdateDetails = UpdateDetails
+                }, token: _analysis.Token).ConfigureAwait(true);
+                _analysis.Token.ThrowIfCancellationRequested();
+                if (fingerprint != BuildCurrentAnalyzeFingerprint())
+                {
+                    Status = PosLocalization.T("import.previewStale");
+                    return;
+                }
+                _preview = result;
+                _lastAnalyzeFingerprint = fingerprint;
                 Summary = result.Summary;
-                DiffItems.Clear();
-                foreach (var item in result.Items)
-                    DiffItems.Add(item);
+                ShowPage(0);
                 Status = PosLocalization.F(
                     "import.analysisSummary",
                     result.NewCount,
@@ -234,6 +243,15 @@ namespace Win7POS.Wpf.Import
                 OnPropertyChanged(nameof(CanApplyImport));
                 RaiseCanExecuteChanged();
             }
+            catch (OperationCanceledException) { Status = PosLocalization.T("supplierExcelImport.statusAnalysisCancelled"); }
+            catch (FormatException ex)
+            {
+                Status = PosLocalization.T("import.analysisFailedFriendly");
+                var parts = ex.Message.Split('·');
+                Summary = Status + Environment.NewLine + ex.Message;
+                if (parts.Length == 4 && parts[2].Contains("Price"))
+                    Summary += Environment.NewLine + ImportFeedback.Correct(parts[3].Trim());
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Catalog import analysis failed");
@@ -242,6 +260,8 @@ namespace Win7POS.Wpf.Import
             }
             finally
             {
+                _analysis.Dispose();
+                _analysis = null;
                 IsBusy = false;
             }
         }
@@ -265,7 +285,7 @@ namespace Win7POS.Wpf.Import
 
         private async Task ApplyUnifiedAsync()
         {
-            if (_lastDiffResult == null || _lastParsedRows == null)
+            if (_preview == null || _preview.ErrorCount != 0)
             {
                 Status = PosLocalization.T("import.analyzeFirst");
                 return;
@@ -295,28 +315,30 @@ namespace Win7POS.Wpf.Import
             try
             {
                 var result = await _service.ApplyAsync(
-                    _lastParsedRows,
-                    _lastDiffResult,
+                    _preview.RowsModel,
+                    _preview.DiffModel,
                     InsertNew,
                     UpdatePrice,
                     UpdateName,
                     DryRun,
                     "",
-                    _lastDedicatedSuppliers,
-                    _lastDedicatedCategories,
-                    _lastPriceHistoryRows).ConfigureAwait(true);
+                    updateCost: UpdateCost, updateStock: UpdateStock, updateDetails: UpdateDetails).ConfigureAwait(true);
 
                 Summary = result.Summary;
                 Status = result.Success
                     ? PosLocalization.T(DryRun ? "import.applyDryRunOk" : "import.applyOk")
                     : PosLocalization.T("import.applyCompletedWithErrors");
                 if (result.Success && !DryRun)
-                    Win7POS.Wpf.Infrastructure.CatalogEvents.RaiseCatalogChanged(null);
+                {
+                    ClearAnalyzeCache();
+                    Win7POS.Wpf.Infrastructure.CatalogEvents.AdvanceRevision();
+                }
                 OnPropertyChanged(nameof(CanApplyImport));
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Catalog import apply failed");
+                ClearAnalyzeCache();
                 Status = GetSafeApplyFailure(ex);
                 Summary = Status;
             }
@@ -335,8 +357,16 @@ namespace Win7POS.Wpf.Import
 
         private static string GetSafeApplyFailure(Exception ex)
         {
+            if (Data.Import.ProductImportApplyService.TryDescribeWriteFailure(ex, out var context, out var code))
+                return PosLocalization.F("import.rollback", context, code);
+            if (ex.InnerException is InvalidOperationException reference &&
+                (reference.Message.StartsWith("SupplierId /") || reference.Message.StartsWith("CategoryId /")))
+                return PosLocalization.T("import.idConflict") + " " + reference.Message;
+            if (ex.Message.StartsWith("Catalog ID ") || ex.Message.StartsWith("Dedicated local ") ||
+                ex.Message.StartsWith("Conflicting ")) return PosLocalization.T("import.idConflict");
             var safeKeys = new[]
             {
+                "import.backupNotCreated",
                 "import.previewStale",
                 "import.missingAnalyzedRows",
                 "import.analyzeFirst",
@@ -356,7 +386,8 @@ namespace Win7POS.Wpf.Import
 
         private void InvalidateAnalyzeResult(string status)
         {
-            if (_lastDiffResult == null && _lastParsedRows == null && DiffItems.Count == 0)
+            CancelAnalysis();
+            if (_preview == null && DiffItems.Count == 0)
                 return;
 
             ClearAnalyzeCache();
@@ -369,11 +400,8 @@ namespace Win7POS.Wpf.Import
 
         private void ClearAnalyzeCache()
         {
-            _lastDiffResult = null;
-            _lastParsedRows = null;
-            _lastDedicatedSuppliers = null;
-            _lastDedicatedCategories = null;
-            _lastPriceHistoryRows = null;
+            _preview = null;
+            ShowPage(0);
             _lastAnalyzeFingerprint = string.Empty;
             OnPropertyChanged(nameof(CanApplyImport));
             RaiseCanExecuteChanged();
@@ -381,7 +409,7 @@ namespace Win7POS.Wpf.Import
 
         private bool HasCurrentAnalyzeResult()
         {
-            if (_lastDiffResult == null || _lastParsedRows == null || string.IsNullOrWhiteSpace(_lastAnalyzeFingerprint))
+            if (_preview == null || string.IsNullOrWhiteSpace(_lastAnalyzeFingerprint))
                 return false;
             return string.Equals(_lastAnalyzeFingerprint, BuildCurrentAnalyzeFingerprint(), StringComparison.Ordinal);
         }
@@ -419,7 +447,7 @@ namespace Win7POS.Wpf.Import
                 lastWriteTicks.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 InsertNew.ToString(),
                 UpdatePrice.ToString(),
-                UpdateName.ToString()
+                UpdateName.ToString(), UpdateCost.ToString(), UpdateStock.ToString(), UpdateDetails.ToString()
             });
         }
 

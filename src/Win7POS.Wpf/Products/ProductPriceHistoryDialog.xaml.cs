@@ -32,6 +32,12 @@ namespace Win7POS.Wpf.Products
             };
         }
 
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if (!ViewModel.CanClose) e.Cancel = true;
+        }
+
         private void FocusPriceInput(bool retail)
         {
             var input = retail ? RetailPriceInput : PurchasePriceInput;

@@ -38,6 +38,14 @@ namespace Win7POS.Wpf.Import
             Close();
         }
 
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if (!_viewModel.IsBusy || _viewModel.LastApplyResult?.Success == true) return;
+            e.Cancel = true;
+            if (_viewModel.CancelCommand.CanExecute(null)) _viewModel.CancelCommand.Execute(null);
+        }
+
         protected override void OnClosed(EventArgs e)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;

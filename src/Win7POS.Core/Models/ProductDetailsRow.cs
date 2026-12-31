@@ -15,6 +15,8 @@ namespace Win7POS.Core.Models
         // from product_meta (nullable when no meta)
         public string ArticleCode { get; set; } = string.Empty;
         public string Name2 { get; set; } = string.Empty;
+        public int PurchaseOld { get; set; }
+        public long RetailOld { get; set; }
         public int PurchasePrice { get; set; }
         public decimal StockQty { get; set; }
         public int? SupplierId { get; set; }

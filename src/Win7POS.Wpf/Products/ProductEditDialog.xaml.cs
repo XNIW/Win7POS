@@ -73,6 +73,12 @@ namespace Win7POS.Wpf.Products
             _ = ViewModel.InitializeImageAsync(_imageLifetime.Token);
         }
 
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if (ViewModel.IsSaving) e.Cancel = true;
+        }
+
         protected override void OnClosed(EventArgs e)
         {
             _closed = true;

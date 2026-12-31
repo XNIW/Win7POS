@@ -9,7 +9,16 @@ namespace Win7POS.Wpf.Import
         public ImportDataDialog()
         {
             InitializeComponent();
-            DataContext = new ImportViewModel();
+            DataContext = ImportViewControl.DataContext;
+            System.Windows.Input.FocusManager.SetFocusedElement(this, ImportViewControl.SourcePathBox);
+        }
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if (!(DataContext is ImportViewModel model)) return;
+            if (model.IsApplying) e.Cancel = true;
+            else model.CancelAnalysis();
         }
 
         public static void ShowDialog(Window owner)
