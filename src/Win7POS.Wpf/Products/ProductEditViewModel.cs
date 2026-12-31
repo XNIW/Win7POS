@@ -32,6 +32,7 @@ namespace Win7POS.Wpf.Products
         private string _purchasePriceText = "";
         private bool _saving;
         private bool _saved;
+        public string SaveError { get; private set; } = "";
         internal bool IsSaving => _saving && !_saved;
         public bool CanChangeProduct => !_saving && !_saved;
         private string _stockText = "0";
@@ -155,6 +156,8 @@ namespace Win7POS.Wpf.Products
         private async void ConfirmOnDispatcher()
         {
             if (!IsValid) return;
+            SaveError = "";
+            OnPropertyChanged(nameof(SaveError));
             _saving = true;
             NotifySavingChanged();
             var finalName = string.IsNullOrWhiteSpace(ProductName)
@@ -177,10 +180,8 @@ namespace Win7POS.Wpf.Products
             }
             catch (Exception ex)
             {
-                Win7POS.Wpf.Import.ModernMessageDialog.Show(
-                    System.Windows.Application.Current?.MainWindow,
-                    PosLocalization.T("products.saveErrorTitle"),
-                    ex.Message);
+                SaveError = PosLocalization.T("products.saveErrorTitle") + " · " + ex.Message;
+                OnPropertyChanged(nameof(SaveError));
             }
             finally
             {

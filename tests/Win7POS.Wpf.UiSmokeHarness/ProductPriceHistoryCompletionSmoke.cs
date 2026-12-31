@@ -360,6 +360,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         var root = (FrameworkElement)dialog.DialogContent;
                         var cancel = Descendants(root).OfType<Button>().Single(b => b.IsCancel && b.IsVisible);
                         Require(cancel.IsEnabled && cancel.Focusable && cancel.IsTabStop, dialog.Title + " keyboard close");
+                        dialog.Activate();
+                        cancel.Focus();
                         Keyboard.Focus(cancel);
                         Require(cancel.IsKeyboardFocusWithin || FocusManager.GetFocusedElement(dialog) == cancel, dialog.Title + " focus");
                         if (dialog.UseModalOverlay)
@@ -376,11 +378,17 @@ namespace Win7POS.Wpf.UiSmokeHarness
                         foreach (var scale in new[] { 1.0, 1.25, 2.0 })
                         {
                             PosLocalization.Current.SetLanguage(new[] { "it", "es", "en", "zh-CN" }[sample++ % 4]);
-                            var work = new Rect(-width / scale, 0, width / scale, 728 / scale);
-                            var bounds = MonitorHelper.ConstrainToWorkArea(new Rect(0, 0, dialog.ActualWidth, dialog.ActualHeight), work, true);
-                            Require(work.Contains(bounds), dialog.Title + " work area");
-                            root.MaxWidth = Math.Min(bounds.Width, work.Width - 48) - 50;
-                            root.MaxHeight = Math.Min(bounds.Height, work.Height - 48) - 30;
+                            // MonitorHelper rounds positions in native pixels. Convert
+                            // the constrained rectangle to DIP only for the WPF content.
+                            var work = new Rect(-width, 0, width, 728);
+                            var proposed = new Rect(0, 0, Math.Round(dialog.ActualWidth * scale),
+                                Math.Round(dialog.ActualHeight * scale));
+                            var bounds = MonitorHelper.ConstrainToWorkArea(proposed, work, true);
+                            Require(work.Contains(bounds) &&
+                                Math.Abs(bounds.X + bounds.Width / 2 - (work.X + work.Width / 2)) <= 0.5 &&
+                                Math.Abs(bounds.Y + bounds.Height / 2 - (work.Y + work.Height / 2)) <= 0.5, dialog.Title + " work area");
+                            root.MaxWidth = Math.Min(bounds.Width / scale, work.Width / scale - 48) - 50;
+                            root.MaxHeight = Math.Min(bounds.Height / scale, work.Height / scale - 48) - 30;
                             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                             root.UpdateLayout();
                             var footer = cancel.TransformToAncestor(root).TransformBounds(new Rect(cancel.RenderSize));
@@ -491,7 +499,12 @@ namespace Win7POS.Wpf.UiSmokeHarness
         {
             string result;
             try { await run(); result = name + "=PASS"; }
-            catch (Exception ex) { result = name + "=FAIL " + ex.Message; failures.Add(result); }
+            catch (Exception ex)
+            {
+                TypedQaDiagnosticWriter.RecordException(ex);
+                result = name + "=FAIL " + ex.Message;
+                failures.Add(result);
+            }
             lines.Add(result);
             File.AppendAllText(Path.Combine(AppPaths.DataDirectory, "price-history-completion.txt"), result + Environment.NewLine);
         }

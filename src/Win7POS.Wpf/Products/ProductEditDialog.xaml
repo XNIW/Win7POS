@@ -195,7 +195,10 @@
                 </Grid>
             </ScrollViewer>
         </Border>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="{StaticResource DialogFooterMargin}">
+        <DockPanel Grid.Row="2" Margin="{StaticResource DialogFooterMargin}">
+            <TextBlock DockPanel.Dock="Top" Text="{Binding SaveError}" Foreground="#A11A32" TextWrapping="Wrap"
+                       MaxHeight="48" AutomationProperties.LiveSetting="Assertive"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button MinWidth="100" Margin="0,0,10,0" IsCancel="True"
                     Style="{StaticResource DialogCancelButtonStyle}" Command="{Binding CancelCommand}"
                     AutomationProperties.AutomationId="ProductEditor.Cancel" AutomationProperties.Name="{loc:Loc common.cancel}">
@@ -212,6 +215,7 @@
                     <TextBlock Text="{loc:Loc common.save}" Margin="8,0,0,0"/>
                 </StackPanel>
             </Button>
-        </StackPanel>
+            </StackPanel>
+        </DockPanel>
     </Grid>
 </chrome:DialogShellWindow>
