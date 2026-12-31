@@ -115,7 +115,7 @@ namespace Win7POS.Wpf.Products
         {
             Mode = mode;
             ProductId = source?.Id;
-            _imageProduct = source;
+            _imageProduct = source?.Copy();
             _service = service ?? throw new ArgumentNullException(nameof(service));
             PopulateStockReasons();
             if (source != null)
@@ -174,13 +174,15 @@ namespace Win7POS.Wpf.Products
                 else if (Mode == ProductEditMode.Duplicate)
                     await _service.DuplicateProductAsync(ProductId.Value, Barcode, finalName, UnitPriceMinor, finalPurchasePrice, supId, supName, catId, catName, StockQtyInt, ArticleCode, Name2);
                 else
-                    await _service.UpdateProductFullAsync(ProductId.Value, Barcode, finalName, UnitPriceMinor, finalPurchasePrice, supId, supName, catId, catName, StockQtyInt, ArticleCode, Name2, SelectedStockReason?.Code ?? "count_correction");
+                    await _service.UpdateProductFullAsync(ProductId.Value, Barcode, finalName, UnitPriceMinor, finalPurchasePrice, supId, supName, catId, catName, StockQtyInt, ArticleCode, Name2, SelectedStockReason?.Code ?? "count_correction", _imageProduct);
                 _saved = true;
                 RequestClose?.Invoke(true);
             }
             catch (Exception ex)
             {
-                SaveError = PosLocalization.T("products.saveErrorTitle") + " · " + ex.Message;
+                SaveError = ex is ArticleEditConflictException conflict
+                    ? ProductsWorkflowService.ConflictMessage(conflict)
+                    : PosLocalization.T("products.saveErrorTitle") + " · " + ex.Message;
                 OnPropertyChanged(nameof(SaveError));
             }
             finally

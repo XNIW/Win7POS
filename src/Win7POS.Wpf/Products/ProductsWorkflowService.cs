@@ -367,9 +367,11 @@ namespace Win7POS.Wpf.Products
         }
 
         /// <summary>Aggiorna prezzi e scrive storico (stessa transazione). source es. MANUAL_EDIT, IMPORT.</summary>
-        public async Task UpdateProductPricesAsync(long productId, int newPurchasePrice, long newRetailPrice, string source)
+        public async Task UpdateProductPricesAsync(long productId, int newPurchasePrice, long newRetailPrice, string source,
+            ProductDetailsRow opened = null)
         {
-            var current = await _products.GetDetailsByIdAsync(productId)
+            if (opened != null && opened.Id != productId) throw new ArgumentException(nameof(opened));
+            var current = opened ?? await _products.GetDetailsByIdAsync(productId)
                 .ConfigureAwait(false);
             if (current == null)
                 throw new InvalidOperationException(PosLocalization.T("products.notFound"));
@@ -495,11 +497,12 @@ namespace Win7POS.Wpf.Products
         public Task UpdateDetailsAsync(long productId, string barcode, string name, long unitPriceMinor, int purchasePriceMinor, int? supplierId, string supplierName, int? categoryId, string categoryName, decimal stockQty, string articleCode = null, string name2 = null)
             => UpdateProductFullAsync(productId, barcode, name, unitPriceMinor, purchasePriceMinor, supplierId, supplierName, categoryId, categoryName, stockQty, articleCode, name2);
 
-        public async Task UpdateProductFullAsync(long productId, string barcode, string name, long unitPriceMinor, int purchasePriceMinor, int? supplierId, string supplierName, int? categoryId, string categoryName, decimal stockQty, string articleCode = null, string name2 = null, string stockReason = "count_correction")
+        public async Task UpdateProductFullAsync(long productId, string barcode, string name, long unitPriceMinor, int purchasePriceMinor, int? supplierId, string supplierName, int? categoryId, string categoryName, decimal stockQty, string articleCode = null, string name2 = null, string stockReason = "count_correction", ProductDetailsRow opened = null)
         {
             if (productId <= 0) throw new ArgumentException(PosLocalization.T("products.invalidProductId"));
             SalesReceiptContentPolicy.EnsureValidProductIdentity(barcode, name);
-            var before = await _products.GetDetailsByIdAsync(productId).ConfigureAwait(false);
+            if (opened != null && opened.Id != productId) throw new ArgumentException(nameof(opened));
+            var before = opened ?? await _products.GetDetailsByIdAsync(productId).ConfigureAwait(false);
             if (before == null) throw new InvalidOperationException(PosLocalization.T("products.notFound"));
             var b = (barcode ?? before.Barcode ?? string.Empty).Trim();
             await _products.UpdateLocalArticleAsync(
@@ -594,6 +597,23 @@ namespace Win7POS.Wpf.Products
                 OnlineSyncLaneTrigger.LocalCommit);
         }
 
+        internal static string ConflictMessage(ArticleEditConflictException conflict)
+        {
+            var key = conflict.Field switch
+            {
+                nameof(ProductDetailsRow.Name) => "products.name",
+                nameof(ProductDetailsRow.Name2) => "products.secondName",
+                nameof(ProductDetailsRow.ArticleCode) => "products.articleCode",
+                nameof(ProductDetailsRow.UnitPrice) => "products.salePriceClp",
+                nameof(ProductDetailsRow.PurchasePrice) => "products.purchasePrice",
+                nameof(ProductDetailsRow.StockQty) => "products.stock",
+                nameof(ProductDetailsRow.SupplierId) => "products.supplier",
+                nameof(ProductDetailsRow.CategoryId) => "products.category",
+                _ => "products.barcode"
+            };
+            return PosLocalization.F("products.editConflict", PosLocalization.T(key));
+        }
+
         private static LocalArticleUpdateRequest BuildLocalUpdateRequest(
             ProductDetailsRow current,
             string barcode,
@@ -611,6 +631,7 @@ namespace Win7POS.Wpf.Products
         {
             return new LocalArticleUpdateRequest
             {
+                Opened = current.Copy(),
                 ProductId = current.Id,
                 Barcode = barcode,
                 PrimaryName = name?.Trim() ?? string.Empty,

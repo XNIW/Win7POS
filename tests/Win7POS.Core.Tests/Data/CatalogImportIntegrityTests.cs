@@ -171,6 +171,77 @@ public sealed class CatalogImportIntegrityTests
         }
     }
 
+    [TestMethod]
+    [DataRow("RetailPrice", false)]
+    [DataRow("RetailPrice", true)]
+    [DataRow("Precio venta", false)]
+    [DataRow("Precio venta", true)]
+    public void AmbiguousPriceColumnsFailBeforeMapping(string second, bool legacy)
+    {
+        using var db = new Fixture();
+        var file = Path.Combine(db.Root, "duplicate.xlsx");
+        using (var workbook = new ClosedXML.Excel.XLWorkbook())
+        {
+            var sheet = workbook.AddWorksheet("Productos");
+            sheet.Cell("A1").Value = "Barcode";
+            sheet.Cell("B1").Value = "Name";
+            sheet.Cell("C1").Value = "RetailPrice";
+            sheet.Cell("D1").Value = second;
+            sheet.Cell("A2").Value = "00123";
+            sheet.Cell("B2").Value = "Tazza";
+            sheet.Cell("C2").Value = 2500;
+            sheet.Cell("D2").Value = 25;
+            workbook.SaveAs(file);
+        }
+        var error = Assert.ThrowsExactly<FormatException>(() =>
+        {
+            if (legacy) ProductDbExcelReader.ReadWithExcelDataReader(file);
+            else ProductDbExcelReader.Read(file);
+        });
+        foreach (var token in new[] { "Productos", "C", "D", "RetailPrice", second })
+            StringAssert.Contains(error.Message, token);
+        Assert.AreEqual(2000L, db.Value<long>("SELECT unitPrice FROM products"));
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task DedicatedSheetsCannotRestoreInactiveReferences(bool insert, bool byId)
+    {
+        using var db = new Fixture();
+        var apply = new ProductImportApplyService(db.Factory);
+        var suppliers = new[] { new SupplierRow { Id = 91, Name = "F1" }, new SupplierRow { Id = 99, Name = "F2" } };
+        var categories = new[] { new CategoryRow { Id = 92, Name = "Casa" } };
+        var row = new ImportRow { Barcode = insert ? "009" : "00123", Name = "Cup", UnitPrice = 2500,
+            SupplierId = byId ? 91 : null, SupplierName = "F1", CategoryId = byId ? 92 : null, CategoryName = "Casa", ArticleCode = "EDIT" };
+        var options = new ImportApplyOptions { DryRun = true, UpdateDetails = true };
+        Task Apply() => apply.ApplyAsync(new[] { row }, options, suppliers, categories);
+        await Apply();
+        Assert.AreEqual(1L, db.Value<long>("SELECT count(*) FROM suppliers"));
+        foreach (var table in new[] { "suppliers", "categories" })
+        {
+            db.Execute("UPDATE " + table + " SET is_active=0");
+            foreach (var dry in new[] { false, true })
+            {
+                options.DryRun = dry;
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(Apply);
+                Assert.AreEqual(0L, db.Value<long>("SELECT is_active FROM " + table));
+                Assert.AreEqual(1L, db.Value<long>("SELECT count(*) FROM suppliers"));
+                Assert.AreEqual(1L, db.Value<long>("SELECT count(*) FROM products"));
+                Assert.AreEqual(2000L, db.Value<long>("SELECT unitPrice FROM products"));
+            }
+            db.Execute("UPDATE " + table + " SET is_active=1");
+        }
+        db.Execute("UPDATE suppliers SET is_active=0; UPDATE categories SET is_active=0");
+        await apply.ApplyAsync(new[] { new ImportRow { Barcode = "010", Name = "Other", UnitPrice = 25 } },
+            new ImportApplyOptions(), suppliers, categories);
+        Assert.AreEqual(2L, db.Value<long>("SELECT count(*) FROM products"));
+        Assert.AreEqual(0L, db.Value<long>("SELECT is_active FROM suppliers WHERE id=91"));
+        Assert.AreEqual(0L, db.Value<long>("SELECT is_active FROM categories WHERE id=92"));
+    }
+
     private sealed class Fixture : IDisposable
     {
         internal readonly string Root = Path.Combine(Path.GetTempPath(), "Win7POS.Catalog." + Guid.NewGuid().ToString("N"));

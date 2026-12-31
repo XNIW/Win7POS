@@ -6,6 +6,11 @@ namespace Win7POS.Wpf.Localization
     {
         private static IEnumerable<TranslationEntry> ReachableLegacyEntries()
         {
+            yield return new TranslationEntry("products.editConflict",
+                "{0} changed or the product is unavailable. Nothing saved. Refresh or reopen and review your changes.",
+                "{0} cambió o el producto no está disponible. No se guardó nada. Actualiza o vuelve a abrir y revisa los cambios.",
+                "{0} è cambiato o il prodotto non è disponibile. Nessun salvataggio. Aggiorna o riapri e verifica le modifiche.",
+                "{0} 已更改或商品不可用。未保存。请刷新或重新打开并检查更改。");
             yield return new TranslationEntry("common.apply", "Apply", "Aplicar", "Applica", "应用");
             yield return new TranslationEntry("common.browse", "Browse...", "Buscar...", "Sfoglia...", "浏览...");
             yield return new TranslationEntry("common.clearFilters", "Clear filters", "Limpiar filtros", "Azzera filtri", "清除筛选");
