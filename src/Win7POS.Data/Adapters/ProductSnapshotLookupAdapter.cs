@@ -27,49 +27,39 @@ namespace Win7POS.Data.Adapters
 
         public async Task<ProductSnapshot> GetByBarcodeAsync(string barcode)
         {
-            if (_conn != null)
-            {
-                return await _conn.QuerySingleOrDefaultAsync<ProductSnapshot>(
-                    "SELECT barcode, name, unitPrice FROM products WHERE barcode = @barcode",
-                    new { barcode },
-                    _tx).ConfigureAwait(false);
-            }
-
-            var p = await _products.GetByBarcodeAsync(barcode).ConfigureAwait(false);
-            if (p == null) return null;
-            return new ProductSnapshot
-            {
-                Barcode = p.Barcode,
-                Name = p.Name,
-                UnitPrice = p.UnitPrice
-            };
+            var rows = await GetByBarcodesAsync(new[] { barcode }).ConfigureAwait(false);
+            return rows.TryGetValue(barcode, out var item) ? item : null;
         }
 
         public async Task<IReadOnlyDictionary<string, ProductSnapshot>> GetByBarcodesAsync(IEnumerable<string> barcodes)
         {
-            if (_conn != null)
+            if (_conn == null)
             {
-                var list = (barcodes ?? Enumerable.Empty<string>()).Where(b => !string.IsNullOrWhiteSpace(b)).Select(b => b.Trim()).Distinct().ToList();
-                if (list.Count == 0) return new Dictionary<string, ProductSnapshot>();
-
-                var rows = await _conn.QueryAsync<ProductSnapshot>(
-                    "SELECT barcode, name, unitPrice FROM products WHERE barcode IN @barcodes",
-                    new { barcodes = list },
-                    _tx).ConfigureAwait(false);
-                var dict = new Dictionary<string, ProductSnapshot>();
-                foreach (var p in rows ?? Enumerable.Empty<ProductSnapshot>())
-                    if (p?.Barcode != null) dict[p.Barcode] = p;
-                return dict;
+                using (var connection = _products.Factory.Open())
+                    return await new ProductSnapshotLookupAdapter(connection, null).GetByBarcodesAsync(barcodes).ConfigureAwait(false);
             }
 
-            if (_products == null) return new Dictionary<string, ProductSnapshot>();
-
-            var productsDict = await _products.GetByBarcodesAsync(barcodes).ConfigureAwait(false);
-            var result = new Dictionary<string, ProductSnapshot>(productsDict.Count);
-            foreach (var kv in productsDict)
+            var list = (barcodes ?? Enumerable.Empty<string>()).Where(b => !string.IsNullOrWhiteSpace(b))
+                .Select(b => b.Trim()).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
+            var result = new Dictionary<string, ProductSnapshot>(System.StringComparer.OrdinalIgnoreCase);
+            const int batch = 400;
+            for (int i = 0; i < list.Count; i += batch)
             {
-                var p = kv.Value;
-                if (p != null) result[kv.Key] = new ProductSnapshot { Barcode = p.Barcode, Name = p.Name, UnitPrice = p.UnitPrice };
+                var keys = list.GetRange(i, System.Math.Min(batch, list.Count - i));
+                var rows = await _conn.QueryAsync<ProductSnapshot>(@"
+SELECT p.id,p.barcode,p.name,p.unitPrice,p.remote_product_id RemoteId,
+       (p.is_active=1 AND p.remote_deleted_at IS NULL) Active,
+       m.article_code ArticleCode,m.name2,m.purchase_price Cost,m.stock_qty Stock,
+       m.purchase_old PurchaseOld,m.retail_old RetailOld,
+       m.supplier_id SupplierId,m.supplier_name SupplierName,m.category_id CategoryId,m.category_name CategoryName
+FROM products p LEFT JOIN product_meta m ON m.barcode=p.barcode
+WHERE p.barcode COLLATE NOCASE IN @keys", new { keys }, _tx).ConfigureAwait(false);
+                foreach (var item in rows)
+                {
+                    if (result.ContainsKey(item.Barcode))
+                        throw new System.InvalidOperationException("Ambiguous catalog barcode: " + item.Barcode);
+                    result.Add(item.Barcode, item);
+                }
             }
             return result;
         }

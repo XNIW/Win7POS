@@ -512,6 +512,7 @@ SELECT p.id AS Id, p.barcode AS Barcode, p.name AS Name, p.unitPrice AS UnitPric
   CASE WHEN m.barcode IS NULL THEN 0 ELSE 1 END AS HasMeta,
   COALESCE(m.article_code, '') AS ArticleCode, COALESCE(m.name2, '') AS Name2,
   COALESCE(m.purchase_price, 0) AS PurchasePrice, CAST(COALESCE(m.stock_qty, 0) AS REAL) AS StockQty,
+  COALESCE(m.purchase_old, 0) AS PurchaseOld, COALESCE(m.retail_old, 0) AS RetailOld,
   m.supplier_id AS SupplierId, COALESCE(m.supplier_name, '') AS SupplierName,
   m.category_id AS CategoryId, COALESCE(m.category_name, '') AS CategoryName,
   p.remote_product_id AS RemoteProductId,

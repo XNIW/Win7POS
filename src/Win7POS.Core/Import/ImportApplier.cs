@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
-using Win7POS.Core.Models;
+using System.Linq;
 
 namespace Win7POS.Core.Import
 {
@@ -16,100 +17,48 @@ namespace Win7POS.Core.Import
             _lookup = lookup ?? throw new ArgumentNullException(nameof(lookup));
         }
 
-        public async Task<ImportApplyResult> ApplyAsync(IEnumerable<ImportRow> rows, ImportApplyOptions options)
+        public async Task<ImportApplyResult> ApplyAsync(IEnumerable<ImportRow> rows, ImportApplyOptions options,
+            CancellationToken token = default, IReadOnlyDictionary<string, ProductSnapshot> baseline = null)
         {
             var result = new ImportApplyResult();
             if (rows == null) return result;
             options = options ?? new ImportApplyOptions();
 
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var row in rows)
+            var input = rows as IReadOnlyList<ImportRow> ?? rows.ToArray();
+            var existing = baseline ?? await _lookup.GetByBarcodesAsync(input.Where(r => r != null)
+                .Select(r => r.Barcode)).ConfigureAwait(false);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in input)
             {
-                if (row == null)
+                token.ThrowIfCancellationRequested();
+                var barcode = row?.Barcode?.Trim();
+                if (string.IsNullOrEmpty(barcode) || row.UnitPrice < 0 || row.Cost < 0 || row.Stock < 0 || !seen.Add(barcode))
                 {
-                    result.Skipped += 1;
+                    result.Skipped++;
                     continue;
                 }
-
-                var barcode = (row.Barcode ?? string.Empty).Trim();
-                if (barcode.Length == 0 || row.UnitPrice < 0)
+                existing.TryGetValue(barcode, out var old);
+                if (old == null && !options.InsertNew) { result.Skipped++; continue; }
+                if (old == null && (!row.HasPrice || string.IsNullOrWhiteSpace(row.Name)) ||
+                    old != null && (!old.Active || old.Barcode != barcode))
+                    throw new InvalidOperationException("Invalid product at row " + row.LineNumber);
+                var next = old == null ? row : ImportDiffer.SelectUpdates(old, row, options);
+                if (ImportDiffer.ResolveKind(old, next) == ImportDiffKind.NoChange)
                 {
-                    result.Skipped += 1;
+                    result.NoChange++;
                     continue;
                 }
-
-                if (!seen.Add(barcode))
+                if (!options.DryRun)
                 {
-                    result.Skipped += 1;
-                    continue;
-                }
-
-                try
-                {
-                    var existing = await _lookup.GetByBarcodeAsync(barcode);
-                    var kind = ImportDiffer.ResolveKind(existing, row);
-                    if (existing == null)
+                    try { await _upserter.UpsertAsync(next).ConfigureAwait(false); }
+                    catch (Exception ex) when (!(ex is OperationCanceledException))
                     {
-                        if (!options.InsertNew)
-                        {
-                            result.Skipped += 1;
-                            continue;
-                        }
-
-                        if (options.DryRun)
-                        {
-                            result.AppliedInserted += 1;
-                            result.ChangedBarcodes.Add(barcode);
-                            continue;
-                        }
-
-                        var insertedOutcome = await _upserter.UpsertAsync(row).ConfigureAwait(false);
-                        if (insertedOutcome == UpsertOutcome.Inserted) result.AppliedInserted += 1;
-                        else result.AppliedUpdated += 1;
-                        result.ChangedBarcodes.Add(barcode);
-                        continue;
+                        throw new InvalidOperationException("Product row " + row.LineNumber + ": " + ex.Message, ex);
                     }
-
-                    var nextName = options.UpdateName ? (row.Name ?? string.Empty) : (existing.Name ?? string.Empty);
-                    var nextPrice = options.UpdatePrice ? row.UnitPrice : existing.UnitPrice;
-                    if (nextName == (existing.Name ?? string.Empty) && nextPrice == existing.UnitPrice)
-                    {
-                        result.NoChange += 1;
-                        continue;
-                    }
-
-                    if (kind == ImportDiffKind.UpdateName && !options.UpdateName) { result.NoChange += 1; continue; }
-                    if (kind == ImportDiffKind.UpdatePrice && !options.UpdatePrice) { result.NoChange += 1; continue; }
-                    if (kind == ImportDiffKind.UpdateBoth && !options.UpdateName && !options.UpdatePrice) { result.NoChange += 1; continue; }
-
-                    if (options.DryRun)
-                    {
-                        result.AppliedUpdated += 1;
-                        result.ChangedBarcodes.Add(barcode);
-                        continue;
-                    }
-
-                    var updateRow = new ImportRow
-                    {
-                        Barcode = barcode,
-                        ArticleCode = row.ArticleCode ?? string.Empty,
-                        Name = nextName,
-                        Name2 = row.Name2 ?? string.Empty,
-                        UnitPrice = nextPrice,
-                        Cost = row.Cost,
-                        Stock = row.Stock,
-                        SupplierName = row.SupplierName ?? string.Empty,
-                        CategoryName = row.CategoryName ?? string.Empty
-                    };
-                    await _upserter.UpsertAsync(updateRow).ConfigureAwait(false);
-                    result.AppliedUpdated += 1;
-                    result.ChangedBarcodes.Add(barcode);
                 }
-                catch (Exception ex)
-                {
-                    result.ErrorsCount += 1;
-                    result.Errors.Add($"{barcode}: {ex.Message}");
-                }
+                if (old == null) result.AppliedInserted++;
+                else result.AppliedUpdated++;
+                result.ChangedBarcodes.Add(barcode);
             }
 
             return result;

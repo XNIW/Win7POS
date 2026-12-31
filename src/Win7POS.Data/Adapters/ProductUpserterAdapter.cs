@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using System.Collections.Generic;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Win7POS.Core.Import;
@@ -11,6 +12,12 @@ namespace Win7POS.Data.Adapters
 {
     public sealed class ProductUpserterAdapter : IProductUpserter
     {
+        internal IReadOnlyDictionary<string, ProductSnapshot> Baseline { get; set; }
+        internal ISet<string> RestoredHistory { get; set; }
+
+        private readonly Dictionary<int, string> _supplierNames = new Dictionary<int, string>();
+        private readonly Dictionary<int, string> _categoryNames = new Dictionary<int, string>();
+
         private readonly ProductRepository _products;
         private readonly SqliteConnection _conn;
         private readonly SqliteTransaction _tx;
@@ -64,115 +71,96 @@ SELECT last_insert_rowid();", product, _tx).ConfigureAwait(false);
         /// <summary>Upsert prodotto + product_meta. Risolve supplier_id/category_id via resolver se presente. Usato da Import CSV e XLSX unificato.</summary>
         public async Task<UpsertOutcome> UpsertAsync(ImportRow row)
         {
-            if (row == null) return UpsertOutcome.Updated;
-            var barcode = (row.Barcode ?? string.Empty).Trim();
-            var name = row.Name ?? string.Empty;
-            var unitPrice = row.UnitPrice;
-            var articleCode = row.ArticleCode ?? string.Empty;
-            var name2 = row.Name2 ?? string.Empty;
-            var purchasePrice = row.Cost ?? 0;
-            var supplierName = row.SupplierName ?? string.Empty;
-            var categoryName = row.CategoryName ?? string.Empty;
-            var stockQty = row.Stock ?? 0;
-            int? supplierId = row.SupplierId;
-            int? categoryId = row.CategoryId;
-
-            if (_conn != null && _tx != null)
+            if (row == null) throw new ArgumentNullException(nameof(row));
+            if (_conn == null)
             {
-                if (_resolver != null)
+                using (var connection = _products.Factory.Open())
+                using (var transaction = connection.BeginTransaction())
                 {
-                    if (!supplierId.HasValue && !string.IsNullOrWhiteSpace(supplierName))
-                        supplierId = await _resolver.GetOrCreateSupplierIdAsync(supplierName).ConfigureAwait(false);
-                    if (!categoryId.HasValue && !string.IsNullOrWhiteSpace(categoryName))
-                        categoryId = await _resolver.GetOrCreateCategoryIdAsync(categoryName).ConfigureAwait(false);
+                    var resolver = new CategorySupplierResolver(connection, transaction, null, null);
+                    var outcome = await new ProductUpserterAdapter(connection, transaction, resolver)
+                        .UpsertAsync(row).ConfigureAwait(false);
+                    transaction.Commit();
+                    return outcome;
                 }
-
-                var existing = await _conn.QuerySingleOrDefaultAsync<Product>(
-                    "SELECT id, barcode, name, unitPrice FROM products WHERE barcode = @barcode",
-                    new { barcode },
-                    _tx).ConfigureAwait(false);
-                var existingPurchase = existing == null
-                    ? null
-                    : await _conn.ExecuteScalarAsync<int?>(
-                        "SELECT purchase_price FROM product_meta WHERE barcode = @barcode",
-                        new { barcode },
-                        _tx).ConfigureAwait(false);
-                if (!row.Stock.HasValue && existing != null)
-                    stockQty = await _conn.ExecuteScalarAsync<decimal?>(
-                        "SELECT stock_qty FROM product_meta WHERE barcode = @barcode", new { barcode }, _tx).ConfigureAwait(false) ?? 0;
-
-                var updated = await _conn.ExecuteAsync(@"
-UPDATE products SET name = @name, unitPrice = @unitPrice WHERE barcode = @barcode",
-                    new { barcode, name, unitPrice }, _tx).ConfigureAwait(false);
-                if (updated == 0)
-                {
-                    await _conn.ExecuteAsync(@"
-INSERT INTO products(barcode, name, unitPrice) VALUES(@barcode, @name, @unitPrice)",
-                        new { barcode, name, unitPrice }, _tx).ConfigureAwait(false);
-                }
-
-                await _conn.ExecuteAsync(@"
-INSERT OR REPLACE INTO product_meta(barcode, article_code, name2, purchase_price, purchase_old, retail_old, supplier_id, supplier_name, category_id, category_name, stock_qty)
-VALUES(@barcode, @articleCode, @name2, @purchasePrice, 0, 0, @supplierId, @supplierName, @categoryId, @categoryName, @stockQty)",
-                    new { barcode, articleCode, name2, purchasePrice, supplierId, supplierName, categoryId, categoryName, stockQty }, _tx).ConfigureAwait(false);
-
-                await InsertImportPriceHistoryAsync(
-                    existing,
-                    existingPurchase,
-                    barcode,
-                    row.Cost,
-                    purchasePrice,
-                    unitPrice).ConfigureAwait(false);
-
-                return existing == null ? UpsertOutcome.Inserted : UpsertOutcome.Updated;
             }
 
-            var p = new Product { Barcode = barcode, Name = name, UnitPrice = unitPrice };
-            var existingP = await _products.GetByBarcodeAsync(barcode).ConfigureAwait(false);
-            await _products.UpsertProductAndMetaInTransactionAsync(
-                p,
-                articleCode,
-                name2,
-                purchasePrice,
-                null,
-                supplierName,
-                null,
-                categoryName,
-                stockQty,
-                ProductWriteOrigin.SupplierImportApply,
-                preserveExistingStock: !row.Stock.HasValue).ConfigureAwait(false);
-            return existingP == null ? UpsertOutcome.Inserted : UpsertOutcome.Updated;
+            var barcode = row.Barcode.Trim();
+            ProductSnapshot old;
+            if (Baseline != null) Baseline.TryGetValue(barcode, out old);
+            else old = await new ProductSnapshotLookupAdapter(_conn, _tx).GetByBarcodeAsync(barcode).ConfigureAwait(false);
+            if (old != null && (!old.Active || old.Barcode != barcode))
+                throw new InvalidOperationException("Catalog identity unavailable.");
+            var name = string.IsNullOrWhiteSpace(row.Name) ? old?.Name : row.Name;
+            var unitPrice = row.HasPrice ? row.UnitPrice : old?.UnitPrice ?? throw new InvalidOperationException("Missing price.");
+            if (string.IsNullOrWhiteSpace(name) || unitPrice < 0 || row.Cost < 0 || row.Stock < 0)
+                throw new InvalidOperationException("Invalid product values.");
+
+            var supplierId = row.SupplierId;
+            var categoryId = row.CategoryId;
+            var supplierName = row.SupplierName;
+            var categoryName = row.CategoryName;
+            if (supplierId.HasValue)
+                supplierName = await ReferenceNameAsync(supplierId.Value, supplierName, true).ConfigureAwait(false);
+            if (categoryId.HasValue)
+                categoryName = await ReferenceNameAsync(categoryId.Value, categoryName, false).ConfigureAwait(false);
+            if (_resolver != null)
+            {
+                if (!supplierId.HasValue && !string.IsNullOrWhiteSpace(row.SupplierName))
+                    supplierId = row.SupplierName == old?.SupplierName && old.SupplierId.HasValue
+                        ? old.SupplierId : await _resolver.GetOrCreateSupplierIdAsync(row.SupplierName).ConfigureAwait(false);
+                if (!categoryId.HasValue && !string.IsNullOrWhiteSpace(row.CategoryName))
+                    categoryId = row.CategoryName == old?.CategoryName && old.CategoryId.HasValue
+                        ? old.CategoryId : await _resolver.GetOrCreateCategoryIdAsync(row.CategoryName).ConfigureAwait(false);
+            }
+
+            if (old == null || name != old.Name || unitPrice != old.UnitPrice)
+                await _conn.ExecuteAsync(@"
+INSERT INTO products(barcode,name,unitPrice) VALUES(@barcode,@name,@unitPrice)
+ON CONFLICT(barcode) DO UPDATE SET name=excluded.name, unitPrice=excluded.unitPrice",
+                    new { barcode, name, unitPrice }, _tx).ConfigureAwait(false);
+
+            if (old == null || row.Cost.HasValue || row.Stock.HasValue || !string.IsNullOrWhiteSpace(row.ArticleCode) ||
+                !string.IsNullOrWhiteSpace(row.Name2) || supplierId.HasValue || categoryId.HasValue ||
+                !string.IsNullOrWhiteSpace(row.SupplierName) || !string.IsNullOrWhiteSpace(row.CategoryName))
+                await _conn.ExecuteAsync(@"
+INSERT INTO product_meta(barcode,article_code,name2,purchase_price,purchase_old,retail_old,
+                         supplier_id,supplier_name,category_id,category_name,stock_qty)
+VALUES(@barcode,@ArticleCode,@Name2,coalesce(@Cost,0),coalesce(@PurchaseOld,0),coalesce(@RetailOld,0),
+       @supplierId,@SupplierName,@categoryId,@CategoryName,coalesce(@Stock,0))
+ON CONFLICT(barcode) DO UPDATE SET
+ article_code=coalesce(nullif(@ArticleCode,''),article_code), name2=coalesce(nullif(@Name2,''),name2),
+ purchase_price=coalesce(@Cost,purchase_price), stock_qty=coalesce(@Stock,stock_qty),
+ supplier_id=coalesce(@supplierId,supplier_id), supplier_name=coalesce(nullif(@SupplierName,''),supplier_name),
+ category_id=coalesce(@categoryId,category_id), category_name=coalesce(nullif(@CategoryName,''),category_name)",
+                    new { barcode, row.ArticleCode, row.Name2, row.Cost, row.PurchaseOld, row.RetailOld,
+                        supplierId, SupplierName = supplierName, categoryId, CategoryName = categoryName, row.Stock }, _tx).ConfigureAwait(false);
+
+            var changedAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+            if (row.Cost.HasValue && old?.Cost != row.Cost && (old != null || RestoredHistory?.Contains(barcode + ":purchase") != true))
+                await InsertPriceHistoryAsync(barcode, changedAt, "purchase", old?.Cost, row.Cost.Value).ConfigureAwait(false);
+            if (old?.UnitPrice != unitPrice && (old != null || RestoredHistory?.Contains(barcode + ":retail") != true))
+                await InsertPriceHistoryAsync(barcode, changedAt, "retail", old?.UnitPrice, unitPrice).ConfigureAwait(false);
+            return old == null ? UpsertOutcome.Inserted : UpsertOutcome.Updated;
         }
 
-        private async Task InsertImportPriceHistoryAsync(
-            Product existing,
-            int? existingPurchase,
-            string barcode,
-            int? incomingPurchase,
-            int purchasePrice,
-            long unitPrice)
+        // Workbook IDs are local to the exporting database. Never bind a product to
+        // a different name, a deleted row or a remote identity by numeric ID.
+        private async Task<string> ReferenceNameAsync(int id, string supplied, bool supplier)
         {
-            if (_conn == null || _tx == null) return;
-
-            var changedAt = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            if (existing == null)
+            var names = supplier ? _supplierNames : _categoryNames;
+            if (!names.TryGetValue(id, out var name))
             {
-                if (incomingPurchase.HasValue)
-                {
-                    await InsertPriceHistoryAsync(barcode, changedAt, "purchase", null, purchasePrice).ConfigureAwait(false);
-                }
-                await InsertPriceHistoryAsync(barcode, changedAt, "retail", null, unitPrice).ConfigureAwait(false);
-                return;
+                name = await _conn.ExecuteScalarAsync<string>(supplier
+                    ? "SELECT name FROM suppliers WHERE id=@id AND is_active=1 AND remote_supplier_id IS NULL AND remote_deleted_at IS NULL"
+                    : "SELECT name FROM categories WHERE id=@id AND is_active=1 AND remote_category_id IS NULL AND remote_deleted_at IS NULL",
+                    new { id }, _tx).ConfigureAwait(false);
+                names[id] = name;
             }
-
-            if (incomingPurchase.HasValue && (!existingPurchase.HasValue || existingPurchase.Value != purchasePrice))
-            {
-                await InsertPriceHistoryAsync(barcode, changedAt, "purchase", existingPurchase, purchasePrice).ConfigureAwait(false);
-            }
-            if (existing.UnitPrice != unitPrice)
-            {
-                await InsertPriceHistoryAsync(barcode, changedAt, "retail", existing.UnitPrice, unitPrice).ConfigureAwait(false);
-            }
+            if (string.IsNullOrWhiteSpace(name) || !string.Equals(CategorySupplierResolver.Normalize(supplied),
+                    CategorySupplierResolver.Normalize(name), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException((supplier ? "SupplierId" : "CategoryId") + " / " + id);
+            return name;
         }
 
         private Task InsertPriceHistoryAsync(string barcode, string changedAt, string type, long? oldPrice, long newPrice)

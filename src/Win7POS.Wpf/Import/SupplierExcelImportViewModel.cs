@@ -31,6 +31,8 @@ namespace Win7POS.Wpf.Import
         private string _markupPercent = "30";
         private int _roundTo = 100;
         private bool _applyOnlyEmptyRetailPrice = true;
+        private ImportSource _source;
+        private bool _mappingChanged;
         private bool _isBusy;
         private bool _isSyncPreviewStale;
         private string _syncSearchText = string.Empty;
@@ -116,7 +118,10 @@ namespace Win7POS.Wpf.Import
             get { return _selectedPath; }
             set
             {
+                if (SelectedPath == (value ?? string.Empty)) return;
+                _operationCancellation?.Cancel();
                 _selectedPath = value ?? string.Empty;
+                ClearAnalysis();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(SelectedFileName));
                 RaiseCanExecuteChanged();
@@ -365,7 +370,6 @@ namespace Win7POS.Wpf.Import
             if (!string.IsNullOrWhiteSpace(fileName))
             {
                 SelectedPath = fileName;
-                ClearAnalysis();
                 Status = PosLocalization.F("supplierExcelImport.statusFileSelected", SelectedFileName);
             }
         }
@@ -387,12 +391,22 @@ namespace Win7POS.Wpf.Import
                 var overrides = Columns.Count == 0
                     ? null
                     : Columns.ToDictionary(c => c.ColumnIndex, c => c.IsEnabled ? (c.CanonicalKey ?? string.Empty) : string.Empty);
-                var result = await _service.AnalyzeAsync(
-                    SelectedPath,
-                    overrides,
-                    cancellation.Token).ConfigureAwait(true);
+                var path = SelectedPath;
+                _source = null;
+                _mappingChanged = true;
+                InvalidateSyncPreview();
+                var locked = await Task.Run(() =>
+                {
+                    var stream = ImportSource.Capture(path, cancellation.Token, out var source);
+                    return (stream, source);
+                }, cancellation.Token).ConfigureAwait(true);
+                SupplierImportAnalysis result;
+                using (locked.stream)
+                    result = await _service.AnalyzeAsync(path, overrides, cancellation.Token).ConfigureAwait(true);
                 cancellation.Token.ThrowIfCancellationRequested();
                 ApplyAnalysis(result);
+                _source = locked.source;
+                _mappingChanged = false;
                 StepIndex = 1;
                 Status = PosLocalization.F(
                     "supplierExcelImport.statusAnalysisComplete",
@@ -463,6 +477,7 @@ namespace Win7POS.Wpf.Import
 
         private async Task ApplyAsync()
         {
+            if (IsBusy || _mappingChanged) return;
             if (SyncPreview == null)
             {
                 Status = PosLocalization.T("supplierExcelImport.recalculateBeforeApply");
@@ -485,6 +500,9 @@ namespace Win7POS.Wpf.Import
             Status = PosLocalization.T("supplierExcelImport.statusApplying");
             try
             {
+                using var input = await Task.Run(() => _source?.Verify(cancellation.Token), cancellation.Token).ConfigureAwait(true);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (IsSyncPreviewStale || _mappingChanged) return;
                 var apply = await _service.ApplyAsync(SyncPreview, false, SelectedFileName, cancellation.Token).ConfigureAwait(true);
                 LastApplyResult = apply;
                 Status = apply.Summary;
@@ -494,6 +512,11 @@ namespace Win7POS.Wpf.Import
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
             {
                 Status = PosLocalization.T("supplierExcelImport.statusOperationCancelled");
+            }
+            catch (Exception ex) when (ex is IOException || ex.Message == PosLocalization.T("import.previewStale"))
+            {
+                InvalidateSyncPreview();
+                Status = PosLocalization.T("import.previewStale");
             }
             catch (SupplierExcelImportWorkflowException ex)
             {
@@ -521,7 +544,9 @@ namespace Win7POS.Wpf.Import
         private async Task NextAsync()
         {
             if (StepIndex != 1) return;
-            await AnalyzeAsync().ConfigureAwait(true);
+            if (_mappingChanged || _source == null)
+                await AnalyzeAsync().ConfigureAwait(true);
+            if (_mappingChanged || _source == null) return;
             if (Analysis != null && CanProceedToStep3) StepIndex = 2;
             else Status = PosLocalization.T("supplierExcelImport.mapBarcodeBeforeContinue");
         }
@@ -534,7 +559,10 @@ namespace Win7POS.Wpf.Import
             Status = PosLocalization.T("supplierExcelImport.statusCalculatingSync");
             try
             {
+                if (_mappingChanged) { Status = PosLocalization.T("import.analyzeFirst"); return; }
+                using var input = await Task.Run(() => _source?.Verify(cancellation.Token), cancellation.Token).ConfigureAwait(true);
                 var preview = await _service.BuildSyncPreviewAsync(EditableRows.ToList(), cancellation.Token).ConfigureAwait(true);
+                cancellation.Token.ThrowIfCancellationRequested();
                 ApplySyncPreview(preview);
                 IsSyncPreviewStale = false;
                 StepIndex = 3;
@@ -581,8 +609,17 @@ namespace Win7POS.Wpf.Import
             Status = PosLocalization.F("supplierExcelImport.markupApplied", changed);
         }
 
+        private void DetachRows()
+        {
+            foreach (var col in Columns) col.PropertyChanged -= Column_PropertyChanged;
+            foreach (var row in EditableRows) row.PropertyChanged -= EditableRow_PropertyChanged;
+        }
+
         private void ClearAnalysis()
         {
+            DetachRows();
+            _source = null;
+            _mappingChanged = false;
             Analysis = null;
             Columns.Clear();
             EditableRows.Clear();
@@ -594,6 +631,7 @@ namespace Win7POS.Wpf.Import
 
         private void ApplyAnalysis(SupplierImportAnalysis analysis)
         {
+            DetachRows();
             Analysis = analysis;
             Columns.Clear();
             EditableRows.Clear();
@@ -695,6 +733,9 @@ namespace Win7POS.Wpf.Import
                 e.PropertyName == nameof(SupplierExcelColumn.CanonicalKey) ||
                 e.PropertyName == nameof(SupplierExcelColumn.IsEnabled))
             {
+                _mappingChanged = true;
+                _operationCancellation?.Cancel();
+                InvalidateSyncPreview();
                 OnPropertyChanged(nameof(CanProceedToStep3));
                 RaiseCanExecuteChanged();
             }
@@ -714,6 +755,7 @@ namespace Win7POS.Wpf.Import
                 e.PropertyName == nameof(SupplierImportEditableRow.Category) ||
                 e.PropertyName == nameof(SupplierImportEditableRow.IsSkipped))
             {
+                if (IsBusy) _operationCancellation?.Cancel();
                 InvalidateSyncPreview();
                 OnPropertyChanged(nameof(MissingNewRetailPriceCount));
                 OnPropertyChanged(nameof(MissingBarcodeCount));

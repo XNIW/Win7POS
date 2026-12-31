@@ -40,6 +40,10 @@ namespace Win7POS.Data.ImportDb
             ws.Cell(1, 7).Value = "SupplierName";
             ws.Cell(1, 8).Value = "CategoryName";
             ws.Cell(1, 9).Value = "StockQty";
+            ws.Cell(1, 10).Value = "SupplierId";
+            ws.Cell(1, 11).Value = "CategoryId";
+            ws.Cell(1, 12).Value = "PurchaseOld";
+            ws.Cell(1, 13).Value = "RetailOld";
             var r = 2;
             foreach (var row in rows)
             {
@@ -53,6 +57,10 @@ namespace Win7POS.Data.ImportDb
                 ws.Cell(r, 7).Value = row.SupplierName ?? "";
                 ws.Cell(r, 8).Value = row.CategoryName ?? "";
                 ws.Cell(r, 9).Value = row.StockQty;
+                if (row.SupplierId.HasValue) ws.Cell(r, 10).Value = row.SupplierId.Value;
+                if (row.CategoryId.HasValue) ws.Cell(r, 11).Value = row.CategoryId.Value;
+                ws.Cell(r, 12).Value = row.PurchaseOld;
+                ws.Cell(r, 13).Value = row.RetailOld.ToString(CultureInfo.InvariantCulture);
                 r++;
             }
         }

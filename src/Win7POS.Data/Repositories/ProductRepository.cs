@@ -14,6 +14,7 @@ namespace Win7POS.Data.Repositories
     /// </summary>
     public sealed class ProductRepository
     {
+        internal SqliteConnectionFactory Factory { get; }
         private readonly ProductQueryRepository _queries;
         private readonly LocalProductWriter _localProductWriter;
         private readonly LocalArticleMutationWriter _localArticleMutationWriter;
@@ -22,6 +23,7 @@ namespace Win7POS.Data.Repositories
 
         public ProductRepository(SqliteConnectionFactory factory)
         {
+            Factory = factory;
             _queries = new ProductQueryRepository(factory);
             _localProductWriter = new LocalProductWriter(factory);
             _localArticleMutationWriter = new LocalArticleMutationWriter(factory);

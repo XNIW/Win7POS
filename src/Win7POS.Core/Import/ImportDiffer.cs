@@ -13,7 +13,7 @@ namespace Win7POS.Core.Import
             _lookup = lookup ?? throw new ArgumentNullException(nameof(lookup));
         }
 
-        public async Task<ImportDiffResult> DiffAsync(IEnumerable<ImportRow> rows, int previewTake = 20)
+        public async Task<ImportDiffResult> DiffAsync(IEnumerable<ImportRow> rows, int previewTake = 20, ImportApplyOptions options = null)
         {
             var result = new ImportDiffResult();
             if (rows == null) return result;
@@ -32,41 +32,20 @@ namespace Win7POS.Core.Import
                 ? await _lookup.GetByBarcodesAsync(barcodesToLookup)
                 : new Dictionary<string, ProductSnapshot>();
 
+            result.Baseline = existingByBarcode;
             var all = new List<ImportDiffItem>();
             foreach (var row in rowList)
             {
-                var item = new ImportDiffItem();
-                if (row != null)
-                {
-                    item.Barcode = row.Barcode ?? string.Empty;
-                    item.IncomingName = row.Name ?? string.Empty;
-                    item.IncomingPrice = row.UnitPrice;
-                }
-
-                if (row == null || string.IsNullOrWhiteSpace(row.Barcode) || row.UnitPrice < 0)
-                {
-                    item.Kind = ImportDiffKind.InvalidRow;
-                    Count(result.Summary, item.Kind);
-                    all.Add(item);
-                    continue;
-                }
-
-                var barcode = row.Barcode.Trim();
-                item.Barcode = barcode;
-                existingByBarcode.TryGetValue(barcode, out var existing);
-                if (existing == null)
-                {
-                    item.Kind = ImportDiffKind.NewProduct;
-                    Count(result.Summary, item.Kind);
-                    all.Add(item);
-                    continue;
-                }
-
-                item.ExistingName = existing.Name;
-                item.ExistingPrice = existing.UnitPrice;
-                item.Kind = ResolveKind(existing, row);
+                var item = Describe(row, result.Baseline, options);
                 Count(result.Summary, item.Kind);
-                all.Add(item);
+                // The interactive preview is paged in file order. CLI retains its priority ordering.
+                if (options == null || all.Count < previewTake) all.Add(item);
+            }
+
+            if (options != null)
+            {
+                result.Items.AddRange(all);
+                return result;
             }
 
             all.Sort((a, b) =>
@@ -81,11 +60,61 @@ namespace Win7POS.Core.Import
             return result;
         }
 
+        public static ImportDiffItem Describe(ImportRow row, IReadOnlyDictionary<string, ProductSnapshot> baseline,
+            ImportApplyOptions options)
+        {
+            var item = new ImportDiffItem { Kind = ImportDiffKind.InvalidRow, LineNumber = row?.LineNumber ?? 0,
+                Barcode = row?.Barcode?.Trim() ?? "", IncomingName = row?.Name ?? "", IncomingPrice = row?.UnitPrice ?? 0 };
+            if (row == null || item.Barcode.Length == 0 || row.UnitPrice < 0 || row.Cost < 0 || row.Stock < 0) return item;
+            if (!baseline.TryGetValue(item.Barcode, out var existing))
+            {
+                if (options?.InsertNew == false) item.Kind = ImportDiffKind.NoChange;
+                else if (row.HasPrice && !string.IsNullOrWhiteSpace(row.Name)) item.Kind = ImportDiffKind.NewProduct;
+                return item;
+            }
+            item.ExistingName = existing.Name;
+            item.ExistingPrice = existing.UnitPrice;
+            if (!existing.Active || existing.Barcode != item.Barcode) return item;
+            var next = options == null ? row : SelectUpdates(existing, row, options);
+            item.Kind = ResolveKind(existing, next);
+            item.IncomingName = next.Name;
+            item.IncomingPrice = next.UnitPrice;
+            return item;
+        }
+
+        // Non-empty supplied fields only. An absent value never instructs an erase.
+        public static ImportRow SelectUpdates(ProductSnapshot old, ImportRow row, ImportApplyOptions options)
+        {
+            var details = options.UpdateDetails;
+            return new ImportRow
+            {
+                Barcode = old.Barcode, LineNumber = row.LineNumber,
+                Name = options.UpdateName && !string.IsNullOrWhiteSpace(row.Name) ? row.Name : old.Name,
+                UnitPrice = options.UpdatePrice && row.HasPrice ? row.UnitPrice : old.UnitPrice,
+                Cost = options.UpdateCost ? row.Cost : null,
+                Stock = options.UpdateStock ? row.Stock : null,
+                ArticleCode = details ? row.ArticleCode : null,
+                Name2 = details ? row.Name2 : null,
+                SupplierName = details ? row.SupplierName : null,
+                SupplierId = details ? row.SupplierId : null,
+                CategoryName = details ? row.CategoryName : null,
+                CategoryId = details ? row.CategoryId : null
+            };
+        }
+
+        private static bool Changed(string value, string old) => !string.IsNullOrWhiteSpace(value) && value != old;
+
         public static ImportDiffKind ResolveKind(ProductSnapshot existing, ImportRow incoming)
         {
             if (existing == null) return ImportDiffKind.NewProduct;
-            var sameName = string.Equals(existing.Name ?? string.Empty, incoming.Name ?? string.Empty, StringComparison.Ordinal);
-            var samePrice = existing.UnitPrice == incoming.UnitPrice;
+            var sameName = !Changed(incoming.Name, existing.Name) &&
+                !Changed(incoming.Name2, existing.Name2) && !Changed(incoming.ArticleCode, existing.ArticleCode) &&
+                !Changed(incoming.SupplierName, existing.SupplierName) && !Changed(incoming.CategoryName, existing.CategoryName) &&
+                (!incoming.SupplierId.HasValue || incoming.SupplierId == existing.SupplierId) &&
+                (!incoming.CategoryId.HasValue || incoming.CategoryId == existing.CategoryId) &&
+                (!incoming.Stock.HasValue || incoming.Stock == existing.Stock);
+            var samePrice = (!incoming.HasPrice || existing.UnitPrice == incoming.UnitPrice) &&
+                (!incoming.Cost.HasValue || incoming.Cost == existing.Cost);
             if (sameName && samePrice) return ImportDiffKind.NoChange;
             if (!sameName && !samePrice) return ImportDiffKind.UpdateBoth;
             if (!sameName) return ImportDiffKind.UpdateName;

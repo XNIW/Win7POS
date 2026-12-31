@@ -16,6 +16,10 @@ namespace Win7POS.Core.ImportDb
 
     public sealed class ProductRow
     {
+        public int LineNumber { get; set; }
+        public bool HasRetailPrice { get; set; } = true;
+        public bool HasPurchasePrice { get; set; } = true;
+        public bool HasStock { get; set; } = true;
         public string Barcode { get; set; } = string.Empty;
         public string ArticleCode { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;

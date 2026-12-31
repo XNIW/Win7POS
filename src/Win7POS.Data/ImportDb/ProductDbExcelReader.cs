@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using ClosedXML.Excel;
 using ExcelDataReader;
+using Win7POS.Core.Import;
 using Win7POS.Core.ImportDb;
 
 namespace Win7POS.Data.ImportDb
@@ -116,17 +117,12 @@ namespace Win7POS.Data.ImportDb
             if (dt == null || dt.Rows.Count == 0) return Array.Empty<ProductRow>();
             var rows = new List<ProductRow>();
             var barcodeCol = FindColumn(dt, "Código de barras", "Barcode", "A");
-            var articleCol = FindColumn(dt, "Código del artículo", "Codice articolo", "货号", "ArticleCode", "B");
-            var nameCol = FindColumn(dt, "Nombre del producto", "Name", "C");
-            var name2Col = FindColumn(dt, "Segundo nombre", "Nome 2", "Secondo nome", "Name2", "D");
-            var purchaseCol = FindColumn(dt, "Precio de compra", "PurchasePrice", "E");
-            var retailCol = FindColumn(dt, "Precio de venta", "Precio venta", "RetailPrice", "F");
-            var supplierCol = FindColumn(dt, "Proveedor", "Supplier", "SupplierName", "I");
-            var categoryCol = FindColumn(dt, "Categoría", "Category", "CategoryName", "J");
-            var stockCol = FindColumn(dt, "Existencias", "Stock", "StockQty", "K");
-            var canonicalLayout = FindColumn(dt, "RetailPrice") >= 0;
-            var purchaseOldCol = FindColumn(dt, "Compra (Antiguo)", canonicalLayout ? "PurchaseOld" : "G");
-            var retailOldCol = FindColumn(dt, "Venta (Antiguo)", canonicalLayout ? "RetailOld" : "H");
+            var canonical = FindColumn(dt, "Barcode", "Código de barras") >= 0;
+            var map = ProductColumns((names, fallback) =>
+            {
+                var column = FindColumn(dt, names);
+                return column >= 0 || canonical ? column : fallback;
+            });
 
             for (var r = 0; r < dt.Rows.Count; r++)
             {
@@ -134,24 +130,7 @@ namespace Win7POS.Data.ImportDb
                 var barcode = NormalizeBarcode(GetCell(row, barcodeCol));
                 if (string.IsNullOrEmpty(barcode)) continue;
 
-                var purchasePrice = NormalizeMoneyClp(GetCell(row, purchaseCol));
-                var retailPrice = NormalizeMoneyClp64(GetCell(row, retailCol));
-                if (retailPrice < 0) retailPrice = 0;
-
-                rows.Add(new ProductRow
-                {
-                    Barcode = barcode,
-                    ArticleCode = ToString(GetCell(row, articleCol)),
-                    Name = ToString(GetCell(row, nameCol)),
-                    Name2 = ToString(GetCell(row, name2Col)),
-                    PurchasePrice = purchasePrice,
-                    RetailPrice = retailPrice,
-                    PurchaseOld = NormalizeMoneyClp(GetCell(row, purchaseOldCol)),
-                    RetailOld = NormalizeMoneyClp64(GetCell(row, retailOldCol)),
-                    SupplierName = NormalizeName(ToString(GetCell(row, supplierCol))),
-                    CategoryName = NormalizeName(ToString(GetCell(row, categoryCol))),
-                    StockQty = NormalizeStock(GetCell(row, stockCol))
-                });
+                rows.Add(ReadProduct(barcode, r + 2, key => GetCell(row, map[key])));
             }
             return rows;
         }
@@ -177,7 +156,7 @@ namespace Win7POS.Data.ImportDb
 
         private static object GetCell(DataRow row, int col)
         {
-            if (col < 0 || row == null || col >= row.ItemArray.Length) return null;
+            if (col < 0 || row == null || col >= row.Table.Columns.Count) return null;
             return row[col];
         }
 
@@ -242,11 +221,70 @@ namespace Win7POS.Data.ImportDb
                     Timestamp = NormalizeTimestamp(GetCell(row, tsCol)),
                     Type = type.ToLowerInvariant(),
                     OldPrice = NormalizeNullableMoneyClp64(GetCell(row, FindColumn(dt, "oldPrice", "D"))),
-                    NewPrice = NormalizeMoneyClp64(GetCell(row, newPriceCol)),
+                    NewPrice = RequiredPrice(GetCell(row, newPriceCol)),
                     Source = ToString(GetCell(row, FindColumn(dt, "source", "F"))) ?? string.Empty
                 });
             }
             return rows;
+        }
+
+        private static int[] ProductColumns(Func<string[], int, int> locate) => new[]
+        {
+            locate(new[] { "ArticleCode", "Código del artículo", "Codice articolo", "货号" }, 1),
+            locate(new[] { "Name", "Nombre del producto" }, 2),
+            locate(new[] { "Name2", "Segundo nombre", "Segundo nombre del producto", "Nome 2", "Secondo nome" }, 3),
+            locate(new[] { "PurchasePrice", "Precio de compra" }, 4),
+            locate(new[] { "RetailPrice", "Precio de venta", "Precio venta" }, 5),
+            locate(new[] { "PurchaseOld", "Compra (Antiguo)" }, 6),
+            locate(new[] { "RetailOld", "Venta (Antiguo)" }, 7),
+            locate(new[] { "SupplierName", "Proveedor", "Supplier" }, 8),
+            locate(new[] { "CategoryName", "Categoría", "Category" }, 9),
+            locate(new[] { "StockQty", "Existencias", "Stock" }, 10),
+            locate(new[] { "SupplierId" }, -1), locate(new[] { "CategoryId" }, -1)
+        };
+
+        private static bool Blank(object value) => value == null || value == DBNull.Value ||
+            value is string text && string.IsNullOrWhiteSpace(text);
+
+        private static ProductRow ReadProduct(string barcode, int line, Func<int, object> get)
+        {
+            var purchase = get(3);
+            var retail = get(4);
+            var stock = get(9);
+            T Read<T>(string column, object value, Func<object, T> parse)
+            {
+                try { return parse(value); }
+                catch (Exception ex) when (ex is FormatException || ex is OverflowException)
+                {
+                    throw new FormatException("Products · " + line + " · " + column + " · " + ToString(value), ex);
+                }
+            }
+            return new ProductRow
+            {
+                Barcode = barcode, LineNumber = line, ArticleCode = ToString(get(0)), Name = ToString(get(1)), Name2 = ToString(get(2)),
+                HasPurchasePrice = !Blank(purchase), PurchasePrice = Read("PurchasePrice", purchase, NormalizeMoneyClp),
+                HasRetailPrice = !Blank(retail), RetailPrice = Read("RetailPrice", retail, NormalizeMoneyClp64),
+                PurchaseOld = Read("PurchaseOld", get(5), NormalizeMoneyClp),
+                RetailOld = Read("RetailOld", get(6), NormalizeMoneyClp64),
+                SupplierName = NormalizeName(ToString(get(7))), CategoryName = NormalizeName(ToString(get(8))),
+                HasStock = !Blank(stock), StockQty = Read("Stock", stock, NormalizeStock),
+                SupplierId = Read("SupplierId", get(10), OptionalId), CategoryId = Read("CategoryId", get(11), OptionalId)
+            };
+        }
+
+        private static int? OptionalId(object cell)
+        {
+            if (Blank(cell)) return null;
+            if (!int.TryParse(ToString(cell), NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0)
+                throw new FormatException("Invalid reference ID.");
+            return id;
+        }
+
+        private static object CellValue(IXLCell cell)
+        {
+            if (cell.DataType == XLDataType.Number) return cell.GetDouble();
+            if (cell.DataType == XLDataType.DateTime) return cell.GetDateTime();
+            return CellText(cell);
         }
 
         private static string CellText(IXLCell cell)
@@ -262,6 +300,12 @@ namespace Win7POS.Data.ImportDb
             if (ws == null) return Array.Empty<ProductRow>();
             var rows = new List<ProductRow>();
             var headerMap = GetHeaderMap(ws, 1);
+            var canonical = headerMap.ContainsKey("Barcode") || headerMap.ContainsKey("Código de barras");
+            var map = ProductColumns((names, fallback) =>
+            {
+                foreach (var name in names) if (headerMap.TryGetValue(name, out var col)) return col;
+                return canonical ? -1 : fallback;
+            });
             var lastRow = ws.LastRowUsed()?.RowNumber() ?? 1;
 
             for (var r = 2; r <= lastRow; r++)
@@ -269,28 +313,7 @@ namespace Win7POS.Data.ImportDb
                 var barcode = NormalizeBarcode(GetCellValueWithFallback(ws, r, headerMap, "A", 0, "Código de barras", "Barcode"));
                 if (string.IsNullOrEmpty(barcode)) continue;
 
-                var purchasePrice = NormalizeMoneyClp(GetCellValueWithFallback(ws, r, headerMap, "E", 4, "Precio de compra", "PurchasePrice"));
-                var retailPrice = NormalizeMoneyClp64(GetCellValueWithFallback(ws, r, headerMap, "F", 5, "Precio de venta", "Precio venta", "RetailPrice"));
-                if (retailPrice < 0) retailPrice = 0;
-
-                rows.Add(new ProductRow
-                {
-                    Barcode = barcode,
-                    ArticleCode = ToString(GetCellValueWithFallback(ws, r, headerMap, "B", 1, "货号", "Código del artículo", "Codice articolo", "ArticleCode")),
-                    Name = ToString(GetCellValueWithFallback(ws, r, headerMap, "C", 2, "Nombre del producto", "Name")),
-                    Name2 = ToString(GetCellValueWithFallback(ws, r, headerMap, "D", 3, "Segundo nombre", "Segundo nombre del producto", "Nome 2", "Secondo nome", "Name2")),
-                    PurchasePrice = purchasePrice,
-                    RetailPrice = retailPrice,
-                    PurchaseOld = NormalizeMoneyClp(headerMap.ContainsKey("RetailPrice")
-                        ? GetOptionalCellValue(ws, r, headerMap, "Compra (Antiguo)", "PurchaseOld")
-                        : GetCellValue(ws, r, headerMap, "Compra (Antiguo)", "G", 6)),
-                    RetailOld = NormalizeMoneyClp64(headerMap.ContainsKey("RetailPrice")
-                        ? GetOptionalCellValue(ws, r, headerMap, "Venta (Antiguo)", "RetailOld")
-                        : GetCellValue(ws, r, headerMap, "Venta (Antiguo)", "H", 7)),
-                    SupplierName = NormalizeName(ToString(GetCellValueWithFallback(ws, r, headerMap, "I", 8, "Proveedor", "Supplier", "SupplierName"))),
-                    CategoryName = NormalizeName(ToString(GetCellValueWithFallback(ws, r, headerMap, "J", 9, "Categoría", "Category", "CategoryName"))),
-                    StockQty = NormalizeStock(GetCellValueWithFallback(ws, r, headerMap, "K", 10, "Existencias", "Stock", "StockQty"))
-                });
+                rows.Add(ReadProduct(barcode, r, key => map[key] < 0 ? null : CellValue(ws.Cell(r, map[key] + 1))));
             }
             return rows;
         }
@@ -356,18 +379,11 @@ namespace Win7POS.Data.ImportDb
                     Timestamp = NormalizeTimestamp(GetCellValue(ws, r, headerMap, "timestamp", "B", 1)),
                     Type = type.ToLowerInvariant(),
                     OldPrice = NormalizeNullableMoneyClp64(GetCellValue(ws, r, headerMap, "oldPrice", "D", 3)),
-                    NewPrice = NormalizeMoneyClp64(GetCellValue(ws, r, headerMap, "newPrice", "E", 4)),
+                    NewPrice = RequiredPrice(GetCellValue(ws, r, headerMap, "newPrice", "E", 4)),
                     Source = ToString(GetCellValue(ws, r, headerMap, "source", "F", 5)) ?? string.Empty
                 });
             }
             return rows;
-        }
-
-        private static object GetOptionalCellValue(IXLWorksheet ws, int row, IReadOnlyDictionary<string, int> headerMap, params string[] names)
-        {
-            foreach (var name in names)
-                if (headerMap.TryGetValue(name, out var column)) return CellText(ws.Cell(row, column + 1));
-            return null;
         }
 
         private static object GetCellValue(IXLWorksheet ws, int row, IReadOnlyDictionary<string, int> headerMap, string headerName, string fallbackCol, int fallbackColIdx)
@@ -377,7 +393,7 @@ namespace Win7POS.Data.ImportDb
                 cell = ws.Cell(row, col + 1);
             else
                 cell = ws.Cell(row, fallbackColIdx + 1);
-            return CellText(cell);
+            return CellValue(cell);
         }
 
         /// <summary>Legge il valore della cella provando in ordine più nomi di intestazione, poi fallback colonna.</summary>
@@ -418,58 +434,33 @@ namespace Win7POS.Data.ImportDb
             return cell.ToString()?.Trim() ?? string.Empty;
         }
 
-        public static int NormalizeMoneyClp(object cell)
-        {
-            if (cell == null) return 0;
-            if (cell is double d) return (int)Math.Round(d, MidpointRounding.AwayFromZero);
-            if (cell is int i) return i;
-            if (cell is long l) return (int)l;
-
-            var s = cell.ToString()?.Trim() ?? string.Empty;
-            if (s.Length == 0) return 0;
-
-            s = s.Replace(".", "").Replace(",", "");
-            return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
-        }
+        public static int NormalizeMoneyClp(object cell) => checked((int)NormalizeMoneyClp64(cell));
 
         private static decimal NormalizeStock(object cell)
         {
             if (cell == null || cell == DBNull.Value || string.IsNullOrWhiteSpace(Convert.ToString(cell, CultureInfo.InvariantCulture))) return 0;
             decimal value;
-            if (!Win7POS.Core.Models.StockQuantityPolicy.TryParse(Convert.ToString(cell, CultureInfo.InvariantCulture), out value))
+            if (!Win7POS.Core.Models.StockQuantityPolicy.TryParse(Convert.ToString(cell, CultureInfo.InvariantCulture).Replace(',', '.'), out value))
                 throw new FormatException("Invalid stock quantity.");
             return value;
         }
 
-        private static int NormalizeInt(object cell)
-        {
-            if (cell == null) return 0;
-            if (cell is double d) return (int)d;
-            if (cell is int i) return i;
-            if (cell is long l) return (int)l;
-            if (int.TryParse(cell.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
-                return v;
-            return 0;
-        }
+        private static int NormalizeInt(object cell) => OptionalId(cell) ?? throw new FormatException("Missing reference ID.");
 
         private static long NormalizeMoneyClp64(object cell)
         {
-            if (cell == null || cell == DBNull.Value) return 0;
-            if (cell is long l) return l;
-            if (cell is int i) return i;
+            if (Blank(cell)) return 0;
             if (cell is double d)
             {
-                if (double.IsNaN(d) || double.IsInfinity(d)) throw new FormatException("Invalid price.");
-                // Preserve this workbook reader's existing rounding policy.
+                if (double.IsNaN(d) || double.IsInfinity(d) || d < 0) throw new FormatException("Invalid price.");
                 return checked((long)Math.Round(d, MidpointRounding.AwayFromZero));
             }
-            var text = cell.ToString()?.Trim() ?? string.Empty;
-            if (text.Length == 0) return 0;
-            text = text.Replace(".", "").Replace(",", "");
-            if (!long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
-                throw new FormatException("Price outside Int64 storage range.");
+            if (!CatalogPrice.TryWhole(ToString(cell), false, out var value)) throw new FormatException("Invalid CLP price.");
             return value;
         }
+
+        private static long RequiredPrice(object value) => Blank(value)
+            ? throw new FormatException("PriceHistory · NewPrice") : NormalizeMoneyClp64(value);
 
         private static long? NormalizeNullableMoneyClp64(object cell)
         {
@@ -482,7 +473,7 @@ namespace Win7POS.Data.ImportDb
             if (cell == null) return string.Empty;
             if (cell is DateTime dt) return dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             var s = cell.ToString()?.Trim() ?? string.Empty;
-            if (s.Length >= 10 && s.Length <= 25) return s;
+            if (s.Length >= 10 && s.Length <= 35) return s;
             return string.Empty;
         }
 

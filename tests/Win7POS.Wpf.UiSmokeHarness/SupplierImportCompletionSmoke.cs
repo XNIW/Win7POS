@@ -27,6 +27,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
     {
         internal static async Task RunAsync()
         {
+            await CatalogImportCompletionSmoke.RunAsync();
             SeedShop();
             var lines = EnvironmentDetails();
             lines.Add("sampling=one warmup then five post-change samples; pre-change evidence has one cold sample only");

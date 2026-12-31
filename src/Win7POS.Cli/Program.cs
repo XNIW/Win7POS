@@ -2634,8 +2634,8 @@ CREATE TABLE users (
         AssertText(generalImportViewModel, "CanApplyImport", "General catalog import must gate Apply on a current DB sync preview.");
         AssertText(generalImportViewModel, "BuildCurrentAnalyzeFingerprint", "General catalog import must invalidate stale analyzed files/options.");
         AssertText(generalImportViewModel, "InvalidateAnalyzeResult", "General catalog import must clear stale preview state.");
-        AssertText(generalImportWorkflow, "DiffSummariesMatch", "General catalog import must recompute DB diff before writing.");
-        AssertText(generalImportWorkflow, "Sync DB preview non aggiornato", "General catalog import must reject stale DB sync preview.");
+        AssertText(generalImportWorkflow, "expectedDiff.Diff, token", "General catalog import must validate the full baseline inside the transaction.");
+        AssertText(generalImportWorkflow, "import.previewStale", "General catalog import must reject stale DB sync preview.");
         AssertText(generalImportViewCode, ".xls", "General catalog import drag/drop must accept legacy .xls files.");
         AssertText(productDbImportViewModel, "HasCurrentWorkbook", "Legacy product DB import must reject stale analyzed workbooks.");
         AssertText(productDbImportViewModel, "BuildCurrentWorkbookFingerprint", "Legacy product DB import must fingerprint analyzed workbook files.");
