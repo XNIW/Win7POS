@@ -115,14 +115,19 @@ SELECT last_insert_rowid();", product, _tx).ConfigureAwait(false);
             }
 
             if (old == null || name != old.Name || unitPrice != old.UnitPrice)
+            {
+                SqliteWorkMetrics.ProductCommand();
                 await _conn.ExecuteAsync(@"
 INSERT INTO products(barcode,name,unitPrice) VALUES(@barcode,@name,@unitPrice)
 ON CONFLICT(barcode) DO UPDATE SET name=excluded.name, unitPrice=excluded.unitPrice",
                     new { barcode, name, unitPrice }, _tx).ConfigureAwait(false);
+            }
 
             if (old == null || row.Cost.HasValue || row.Stock.HasValue || !string.IsNullOrWhiteSpace(row.ArticleCode) ||
                 !string.IsNullOrWhiteSpace(row.Name2) || supplierId.HasValue || categoryId.HasValue ||
                 !string.IsNullOrWhiteSpace(row.SupplierName) || !string.IsNullOrWhiteSpace(row.CategoryName))
+            {
+                SqliteWorkMetrics.ProductCommand();
                 await _conn.ExecuteAsync(@"
 INSERT INTO product_meta(barcode,article_code,name2,purchase_price,purchase_old,retail_old,
                          supplier_id,supplier_name,category_id,category_name,stock_qty)
@@ -135,6 +140,7 @@ ON CONFLICT(barcode) DO UPDATE SET
  category_id=coalesce(@categoryId,category_id), category_name=coalesce(nullif(@CategoryName,''),category_name)",
                     new { barcode, row.ArticleCode, row.Name2, row.Cost, row.PurchaseOld, row.RetailOld,
                         supplierId, SupplierName = supplierName, categoryId, CategoryName = categoryName, row.Stock }, _tx).ConfigureAwait(false);
+            }
 
             var changedAt = DateTime.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
             if (row.Cost.HasValue && old?.Cost != row.Cost && (old != null || RestoredHistory?.Contains(barcode + ":purchase") != true))
@@ -165,6 +171,7 @@ ON CONFLICT(barcode) DO UPDATE SET
 
         private Task InsertPriceHistoryAsync(string barcode, string changedAt, string type, long? oldPrice, long newPrice)
         {
+            SqliteWorkMetrics.ProductCommand();
             return _conn.ExecuteAsync(@"
 INSERT INTO product_price_history(barcode, timestamp, type, old_price, new_price, source)
 VALUES(@barcode, @changedAt, @type, @oldPrice, @newPrice, 'IMPORT')",

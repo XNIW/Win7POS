@@ -46,7 +46,9 @@ namespace Win7POS.Core.Import
                     result.Errors.Add(new ImportParseError { LineNumber = lineNumber, Column = column,
                         Original = original, Message = reason + ": " + column });
                 }
-                if (cells == null || cells.Length < 3 || cells.Length > 11)
+                var header = schema == null && cells != null && cells.Length >= 2 &&
+                    cells[0].Equals("Barcode", StringComparison.OrdinalIgnoreCase);
+                if (cells == null || cells.Length < (header || width == 2 ? 2 : 3) || cells.Length > 11)
                 {
                     Reject("InvalidColumns", "CSV");
                     continue;
@@ -54,11 +56,10 @@ namespace Win7POS.Core.Import
                 if (schema == null)
                 {
                     width = cells.Length;
-                    if (cells[0].Equals("Barcode", StringComparison.OrdinalIgnoreCase))
+                    if (header)
                     {
                         schema = cells.Select(Header).ToArray();
-                        if (!schema.Contains("Name") || !schema.Contains("Retail") ||
-                            schema.Any(string.IsNullOrEmpty) || schema.Distinct().Count() != width)
+                        if (schema.Any(string.IsNullOrEmpty) || schema.Distinct().Count() != width)
                         {
                             Reject("InvalidColumns", "Header");
                             break;

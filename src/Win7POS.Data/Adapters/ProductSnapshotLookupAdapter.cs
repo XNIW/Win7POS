@@ -46,6 +46,7 @@ namespace Win7POS.Data.Adapters
             for (int i = 0; i < list.Count; i += batch)
             {
                 var keys = list.GetRange(i, System.Math.Min(batch, list.Count - i));
+                SqliteWorkMetrics.ProductCommand();
                 var rows = await _conn.QueryAsync<ProductSnapshot>(@"
 SELECT p.id,p.barcode,p.name,p.unitPrice,p.remote_product_id RemoteId,
        (p.is_active=1 AND p.remote_deleted_at IS NULL) Active,

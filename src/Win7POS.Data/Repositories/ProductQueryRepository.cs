@@ -524,7 +524,7 @@ WHERE COALESCE(p.is_active, 1) = 1
 ORDER BY p.barcode ASC";
             SqliteWorkMetrics.ProductCommand();
             var rows = await conn.QueryAsync<ProductDetailsRow>(sql).ConfigureAwait(false);
-            return rows?.ToList() ?? new List<ProductDetailsRow>();
+            return rows.AsList();
         }
 
         internal async Task<IReadOnlyList<ProductDetailsRow>> ListDetailsByBarcodesAsync(IEnumerable<string> barcodes)

@@ -55,6 +55,8 @@ public sealed class CatalogImportIntegrityTests
         Assert.AreEqual(1L, db.Value<long>("SELECT count(*) FROM products JOIN product_meta USING(barcode) WHERE unitPrice=2500 AND remote_product_id='remote-1' AND article_code='TA1' AND name2='Cup' AND purchase_price=1200 AND purchase_old=1100 AND retail_old=1900 AND supplier_id=91 AND category_id=92 AND stock_qty=4.5"));
         foreach (var (csv, options) in new[]
         {
+            ("Barcode;Acquisto\n00123;900", new ImportApplyOptions { UpdateCost = true }),
+            ("Barcode;Stock\n00123;5.25", new ImportApplyOptions { UpdateStock = true }),
             ("00123;Tazza;2500;0", new ImportApplyOptions { UpdateCost = true }),
             ("00123;Tazza;;;0", new ImportApplyOptions { UpdateStock = true }),
             ("00123;;Tazza;;2500;;;;F2", new ImportApplyOptions { UpdateDetails = true })
@@ -65,7 +67,7 @@ public sealed class CatalogImportIntegrityTests
             Assert.AreEqual(1, (await apply.ApplyAsync(rows, options)).NoChange);
         }
         Assert.AreEqual(1L, db.Value<long>("SELECT count(*) FROM product_meta WHERE supplier_name='F2' AND supplier_id<>91 AND category_id=92 AND stock_qty=0 AND purchase_price=0 AND article_code='TA1'"));
-        Assert.AreEqual(2L, db.Value<long>("SELECT count(*) FROM product_price_history"));
+        Assert.AreEqual(3L, db.Value<long>("SELECT count(*) FROM product_price_history"));
         db.Execute("CREATE TRIGGER broken BEFORE INSERT ON product_price_history WHEN NEW.source='QA' BEGIN SELECT RAISE(ABORT,'history trigger'); END;");
         var history = new PriceHistoryRow { ProductBarcode = "00123", Timestamp = "2026-01-01", NewPrice = 500, Type = "retail", Source = "QA" };
         var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => apply.ApplyAsync(
