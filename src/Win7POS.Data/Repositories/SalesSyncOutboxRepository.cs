@@ -221,13 +221,6 @@ SELECT status AS Status, COUNT(1) AS Count
 FROM sales_sync_outbox
 GROUP BY status;").ConfigureAwait(false)).ToList();
 
-            var lastAckedAt = await conn.ExecuteScalarAsync<long?>(@"
-SELECT updated_at
-FROM sales_sync_outbox
-WHERE status = 'acked'
-ORDER BY updated_at DESC
-LIMIT 1;").ConfigureAwait(false);
-
             long CountFor(string status)
             {
                 return rows
@@ -237,9 +230,16 @@ LIMIT 1;").ConfigureAwait(false);
                     .Sum();
             }
 
+            // The retry index covers status, not updated_at. For a history dominated
+            // by ACKs a sequential scan avoids one table lookup per confirmed sale.
+            var acked = CountFor("acked");
+            var lastAckedAt = await conn.ExecuteScalarAsync<long?>(acked > rows.Sum(row => row.Count) / 2
+                ? "SELECT MAX(updated_at) FROM sales_sync_outbox NOT INDEXED WHERE status = 'acked';"
+                : "SELECT MAX(updated_at) FROM sales_sync_outbox WHERE status = 'acked';").ConfigureAwait(false);
+
             return new SalesSyncOutboxSummary
             {
-                Acked = CountFor("acked"),
+                Acked = acked,
                 Blocked = CountFor("failed_blocked"),
                 InProgress = CountFor("in_progress"),
                 LastAckedAt = lastAckedAt,
@@ -253,22 +253,19 @@ LIMIT 1;").ConfigureAwait(false);
             using var conn = _factory.Open();
             var staleInProgressBefore = nowMs - _inProgressLeaseMilliseconds;
             var state = await conn.QuerySingleAsync<SalesSyncDrainStateRow>(@"
-SELECT
-  COALESCE(SUM(CASE
-    WHEN status IN ('pending', 'retry') AND next_retry_at <= @nowMs THEN 1
-    WHEN status = 'in_progress'
-      AND COALESCE(last_attempt_at, updated_at, 0) <= @staleInProgressBefore THEN 1
-    ELSE 0
-  END), 0) AS RemainingDue,
-  MIN(CASE
-    WHEN status IN ('pending', 'retry') AND next_retry_at > @nowMs
-      THEN next_retry_at
-    WHEN status = 'in_progress'
-      AND COALESCE(last_attempt_at, updated_at, 0) > @staleInProgressBefore
-      THEN COALESCE(last_attempt_at, updated_at, 0) + @leaseMilliseconds
-    ELSE NULL
-  END) AS NextRetryAt
-FROM sales_sync_outbox;",
+WITH running AS (
+  SELECT COUNT(CASE WHEN COALESCE(last_attempt_at, updated_at, 0) <= @staleInProgressBefore THEN 1 END) AS due,
+         MIN(CASE WHEN COALESCE(last_attempt_at, updated_at, 0) > @staleInProgressBefore
+                  THEN COALESCE(last_attempt_at, updated_at, 0) + @leaseMilliseconds END) AS next_at
+  FROM sales_sync_outbox WHERE status='in_progress'
+)
+SELECT due + (SELECT COUNT(*) FROM sales_sync_outbox WHERE status IN ('pending','retry') AND next_retry_at <= @nowMs) AS RemainingDue,
+       (SELECT MIN(t) FROM (
+         SELECT MIN(next_retry_at) AS t FROM sales_sync_outbox WHERE status='pending' AND next_retry_at > @nowMs
+         UNION ALL SELECT MIN(next_retry_at) FROM sales_sync_outbox WHERE status='retry' AND next_retry_at > @nowMs
+         UNION ALL SELECT next_at FROM running
+       )) AS NextRetryAt
+FROM running;",
                 new
                 {
                     nowMs,

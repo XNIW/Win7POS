@@ -82,9 +82,37 @@ namespace Win7POS.Wpf.UiSmokeHarness
                     try { await test(); }
                     catch (Exception ex) { failures.Add(test.Method.Name + " " + ex.Message); }
                 }
+                await CheckStatusAsync();
                 Require(failures.Count == 0, string.Join(" | ", failures));
             }
             finally { _store.Clear(); }
+        }
+
+        private async Task CheckStatusAsync()
+        {
+            var factory = new SqliteConnectionFactory(_a);
+            var view = new PosSyncStatusReader(factory, _store);
+            var settings = new SettingsRepository(factory);
+            const string more = "pos.catalog.last_has_more";
+            const string viewed = "pos.article_mutation.completed_viewed";
+            await settings.SetStringAsync(more, "YeS");
+            await settings.SetStringAsync(viewed, "8");
+            await settings.SetStringAsync("pos.restore.needs_sync_review", "TRUE");
+            var snapshot = await view.ReadAsync(true);
+            Require(snapshot.CatalogHasMore && await settings.GetStringAsync(viewed) == "0",
+                "status read lost flag or intermediate write");
+            await settings.SetStringAsync(more, "0");
+            await settings.SetStringAsync("pos.restore.needs_sync_review", "no");
+            using (var work = SqliteWorkMetrics.Begin())
+            {
+                var next = await view.ReadAsync();
+                Require(!next.CatalogHasMore && next.RestoreReviewText != snapshot.RestoreReviewText &&
+                    work.Connections <= 13, "stale status or excessive SQLite connections " + work.Connections);
+            }
+            Require(SettingsRepository.ParseBool(null) == null && SettingsRepository.ParseBool("unknown") == null &&
+                SettingsRepository.ParseBool("1") == true && SettingsRepository.ParseBool("false") == false &&
+                await new SettingsRepository(new SqliteConnectionFactory(_b)).GetStringAsync(viewed) == null,
+                "boolean or station isolation regression");
         }
 
         private async Task CheckInactiveWorkbookAsync()

@@ -101,33 +101,47 @@ namespace Win7POS.Wpf.Pos.Online
 
             _trustedDeviceStore.TryRead(out var trustedSession);
 
-            var lastCatalog = await settings.GetStringAsync(LastCatalogSyncSettingKey).ConfigureAwait(false);
-            var lastCatalogError = await settings.GetStringAsync(LastCatalogErrorSettingKey).ConfigureAwait(false);
-            var lastCatalogErrorAt = await settings.GetStringAsync(LastCatalogErrorAtSettingKey).ConfigureAwait(false);
-            var lastCatalogErrorStage = await settings.GetStringAsync(LastCatalogErrorStageSettingKey).ConfigureAwait(false);
-            var lastCatalogHttpStatus = await settings.GetStringAsync(LastCatalogHttpStatusSettingKey).ConfigureAwait(false);
-            var lastCatalogIncidentId = await settings.GetStringAsync(LastCatalogIncidentIdSettingKey).ConfigureAwait(false);
-            var lastCatalogPagesProcessed = await settings.GetStringAsync(LastCatalogPagesProcessedSettingKey).ConfigureAwait(false);
-            var lastCatalogRowsApplied = await settings.GetStringAsync(LastCatalogRowsAppliedSettingKey).ConfigureAwait(false);
-            var lastCatalogRetryable = await settings.GetBoolAsync(LastCatalogRetryableSettingKey).ConfigureAwait(false) == true;
-            var lastCatalogHasMore = await settings.GetBoolAsync(LastCatalogHasMoreSettingKey).ConfigureAwait(false) == true;
-            var lastCatalogVersion = await settings.GetStringAsync(LastCatalogVersionSettingKey).ConfigureAwait(false);
-            var catalogBootstrapStatus = await settings.GetStringAsync(CatalogBootstrapStatusSettingKey).ConfigureAwait(false);
-            var catalogSaleSafeAt = await settings.GetStringAsync(CatalogSaleSafeAtSettingKey).ConfigureAwait(false);
-            var catalogSyncMode = await settings.GetStringAsync(CatalogShopStateRepository.LastSyncModeKey).ConfigureAwait(false);
-            var catalogDiagnosticMode = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "last_mode").ConfigureAwait(false);
-            var catalogCursor = await settings.GetStringAsync(CatalogShopStateRepository.LastSyncCursorKey).ConfigureAwait(false);
-            var catalogLastTrigger = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "last_trigger").ConfigureAwait(false);
-            var catalogLastFullReason = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "last_full_reason").ConfigureAwait(false);
-            var catalogLastSuccess = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "last_success_at").ConfigureAwait(false);
-            var catalogPages = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "pages").ConfigureAwait(false);
-            var catalogRows = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "rows").ConfigureAwait(false);
-            var catalogDuration = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "duration_ms").ConfigureAwait(false);
-            var catalogFullRatio = await settings.GetStringAsync(CatalogSyncDiagnosticsPrefix + "full_ratio_percent").ConfigureAwait(false);
-            var catalogObservedRevision = await settings.GetStringAsync(
-                CatalogShopStateRepository.ObservedRevisionKey).ConfigureAwait(false);
-            var catalogCommittedRevision = await settings.GetStringAsync(
-                CatalogShopStateRepository.CommittedRevisionKey).ConfigureAwait(false);
+            var catalogSettings = await settings.GetStringsAsync(new[]
+            {
+                LastCatalogSyncSettingKey, LastCatalogErrorSettingKey, LastCatalogErrorAtSettingKey,
+                LastCatalogErrorStageSettingKey, LastCatalogHttpStatusSettingKey,
+                LastCatalogIncidentIdSettingKey, LastCatalogPagesProcessedSettingKey,
+                LastCatalogRowsAppliedSettingKey, LastCatalogRetryableSettingKey, LastCatalogHasMoreSettingKey,
+                LastCatalogVersionSettingKey, CatalogBootstrapStatusSettingKey, CatalogSaleSafeAtSettingKey,
+                CatalogShopStateRepository.LastSyncModeKey, CatalogSyncDiagnosticsPrefix + "last_mode",
+                CatalogShopStateRepository.LastSyncCursorKey, CatalogSyncDiagnosticsPrefix + "last_trigger",
+                CatalogSyncDiagnosticsPrefix + "last_full_reason",
+                CatalogSyncDiagnosticsPrefix + "last_success_at", CatalogSyncDiagnosticsPrefix + "pages",
+                CatalogSyncDiagnosticsPrefix + "rows", CatalogSyncDiagnosticsPrefix + "duration_ms",
+                CatalogSyncDiagnosticsPrefix + "full_ratio_percent",
+                CatalogShopStateRepository.ObservedRevisionKey, CatalogShopStateRepository.CommittedRevisionKey
+            }).ConfigureAwait(false);
+            string Catalog(string key) => catalogSettings.TryGetValue(key, out var value) ? value : null;
+            var lastCatalog = Catalog(LastCatalogSyncSettingKey);
+            var lastCatalogError = Catalog(LastCatalogErrorSettingKey);
+            var lastCatalogErrorAt = Catalog(LastCatalogErrorAtSettingKey);
+            var lastCatalogErrorStage = Catalog(LastCatalogErrorStageSettingKey);
+            var lastCatalogHttpStatus = Catalog(LastCatalogHttpStatusSettingKey);
+            var lastCatalogIncidentId = Catalog(LastCatalogIncidentIdSettingKey);
+            var lastCatalogPagesProcessed = Catalog(LastCatalogPagesProcessedSettingKey);
+            var lastCatalogRowsApplied = Catalog(LastCatalogRowsAppliedSettingKey);
+            var lastCatalogRetryable = SettingsRepository.ParseBool(Catalog(LastCatalogRetryableSettingKey)) == true;
+            var lastCatalogHasMore = SettingsRepository.ParseBool(Catalog(LastCatalogHasMoreSettingKey)) == true;
+            var lastCatalogVersion = Catalog(LastCatalogVersionSettingKey);
+            var catalogBootstrapStatus = Catalog(CatalogBootstrapStatusSettingKey);
+            var catalogSaleSafeAt = Catalog(CatalogSaleSafeAtSettingKey);
+            var catalogSyncMode = Catalog(CatalogShopStateRepository.LastSyncModeKey);
+            var catalogDiagnosticMode = Catalog(CatalogSyncDiagnosticsPrefix + "last_mode");
+            var catalogCursor = Catalog(CatalogShopStateRepository.LastSyncCursorKey);
+            var catalogLastTrigger = Catalog(CatalogSyncDiagnosticsPrefix + "last_trigger");
+            var catalogLastFullReason = Catalog(CatalogSyncDiagnosticsPrefix + "last_full_reason");
+            var catalogLastSuccess = Catalog(CatalogSyncDiagnosticsPrefix + "last_success_at");
+            var catalogPages = Catalog(CatalogSyncDiagnosticsPrefix + "pages");
+            var catalogRows = Catalog(CatalogSyncDiagnosticsPrefix + "rows");
+            var catalogDuration = Catalog(CatalogSyncDiagnosticsPrefix + "duration_ms");
+            var catalogFullRatio = Catalog(CatalogSyncDiagnosticsPrefix + "full_ratio_percent");
+            var catalogObservedRevision = Catalog(CatalogShopStateRepository.ObservedRevisionKey);
+            var catalogCommittedRevision = Catalog(CatalogShopStateRepository.CommittedRevisionKey);
             var catalogState = new CatalogShopStateRepository(_factory);
             var emptyVerified = string.Equals(catalogBootstrapStatus, "empty_verified", StringComparison.Ordinal) &&
                 PosOnlineSyncSupervisorHost.TryCreateGeneration(trustedSession, out var emptyGeneration) &&
@@ -139,17 +153,26 @@ namespace Win7POS.Wpf.Pos.Online
             var catalogSaleSafety = await catalogState
                 .EvaluateSaleSafetyForOfficialShopAsync()
                 .ConfigureAwait(false);
-            var lastSales = await settings.GetStringAsync(LastSalesSyncSettingKey).ConfigureAwait(false);
-            var lastSalesError = await settings.GetStringAsync(LastSalesErrorSettingKey).ConfigureAwait(false);
-            var salesSyncInProgress = await settings.GetBoolAsync(SalesSyncInProgressSettingKey).ConfigureAwait(false) == true;
-            var restoreNeedsReview = await settings.GetBoolAsync(RestoreNeedsReviewSettingKey).ConfigureAwait(false) == true;
-            var restoreCompletedAt = await settings.GetStringAsync(RestoreLastCompletedAtSettingKey).ConfigureAwait(false);
-            var restorePreBackupPath = await settings.GetStringAsync(RestoreLastPreBackupPathSettingKey).ConfigureAwait(false);
-            var policyContractVersion = await settings.GetStringAsync(PolicyContractVersionSettingKey).ConfigureAwait(false);
-            var policyPaymentMethods = await settings.GetStringAsync(PolicyPaymentMethodsSettingKey).ConfigureAwait(false);
-            var policyStaffOfflineMirror = await settings.GetStringAsync(PolicyStaffOfflineMirrorSettingKey).ConfigureAwait(false);
-            var policyTaxStatus = await settings.GetStringAsync(PolicyTaxStatusSettingKey).ConfigureAwait(false);
-            var policyWarning = await settings.GetStringAsync(PolicyWarningSettingKey).ConfigureAwait(false);
+            var sessionSettings = await settings.GetStringsAsync(new[]
+            {
+                LastSalesSyncSettingKey, LastSalesErrorSettingKey, SalesSyncInProgressSettingKey,
+                RestoreNeedsReviewSettingKey, RestoreLastCompletedAtSettingKey,
+                RestoreLastPreBackupPathSettingKey, PolicyContractVersionSettingKey,
+                PolicyPaymentMethodsSettingKey, PolicyStaffOfflineMirrorSettingKey, PolicyTaxStatusSettingKey,
+                PolicyWarningSettingKey
+            }).ConfigureAwait(false);
+            string Session(string key) => sessionSettings.TryGetValue(key, out var value) ? value : null;
+            var lastSales = Session(LastSalesSyncSettingKey);
+            var lastSalesError = Session(LastSalesErrorSettingKey);
+            var salesSyncInProgress = SettingsRepository.ParseBool(Session(SalesSyncInProgressSettingKey)) == true;
+            var restoreNeedsReview = SettingsRepository.ParseBool(Session(RestoreNeedsReviewSettingKey)) == true;
+            var restoreCompletedAt = Session(RestoreLastCompletedAtSettingKey);
+            var restorePreBackupPath = Session(RestoreLastPreBackupPathSettingKey);
+            var policyContractVersion = Session(PolicyContractVersionSettingKey);
+            var policyPaymentMethods = Session(PolicyPaymentMethodsSettingKey);
+            var policyStaffOfflineMirror = Session(PolicyStaffOfflineMirrorSettingKey);
+            var policyTaxStatus = Session(PolicyTaxStatusSettingKey);
+            var policyWarning = Session(PolicyWarningSettingKey);
             var catalogRevisionMatchCode = RevisionMatchCode(
                 catalogObservedRevision,
                 catalogCommittedRevision);

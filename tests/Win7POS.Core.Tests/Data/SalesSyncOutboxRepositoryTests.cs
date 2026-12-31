@@ -15,6 +15,47 @@ public sealed class SalesSyncOutboxRepositoryTests
     private const long NowMs = 1_767_225_600_000L;
 
     [TestMethod]
+    public async Task DrainDeadlinesAndLatestAckIncludeExactBoundaryAndNullAttempt()
+    {
+        using var db = TestDb.Create();
+        var sales = new SaleRepository(db.Factory);
+        var empty = await sales.GetSalesSyncDrainStateAsync(NowMs);
+        Assert.AreEqual(0L, empty.RemainingDue);
+        Assert.IsNull(empty.NextRetryAt);
+        Assert.IsNull((await sales.GetSalesSyncOutboxSummaryAsync()).LastAckedAt);
+        using var conn = db.Factory.Open();
+        const long lease = SaleRepository.SalesSyncInProgressLeaseMilliseconds;
+        void Add(string status, long next, long? attempt, long updated)
+        {
+            var key = Guid.NewGuid().ToString("N");
+            conn.Execute(@"INSERT INTO sales(code,createdAt,total,paidCash,paidCard,change) VALUES(@key,0,1,1,0,0);
+INSERT INTO sales_sync_outbox(sale_id,client_sale_id,idempotency_key,status,next_retry_at,last_attempt_at,created_at,updated_at)
+VALUES(last_insert_rowid(),@key,@key,@status,@next,@attempt,0,@updated)", new { key, status, next, attempt, updated });
+        }
+        Add("pending", NowMs, null, 0);
+        Add("retry", NowMs - 1, null, 0);
+        Add("retry", NowMs + 4, null, 0);
+        Add("pending", NowMs + 5, null, 0);
+        Add("in_progress", 0, NowMs - lease, NowMs);
+        Add("in_progress", 0, null, NowMs - lease + 1);
+        Add("in_progress", 0, NowMs - lease + 3, 0);
+        Add("failed_blocked", NowMs + 2, null, NowMs);
+        for (var offset = 0; offset <= 5; offset++)
+        {
+            var state = await sales.GetSalesSyncDrainStateAsync(NowMs + offset);
+            Assert.AreEqual(new long[] { 3, 4, 4, 5, 6, 7 }[offset], state.RemainingDue);
+            Assert.AreEqual(new long?[] { NowMs + 1, NowMs + 3, NowMs + 3, NowMs + 4, NowMs + 5, null }[offset], state.NextRetryAt);
+        }
+        Add("acked", 0, null, NowMs - 1);
+        Assert.AreEqual(NowMs - 1, (await sales.GetSalesSyncOutboxSummaryAsync()).LastAckedAt);
+        for (int i = 0; i < 10; i++) Add("acked", 0, null, NowMs - 2 - i);
+        var summary = await sales.GetSalesSyncOutboxSummaryAsync();
+        Assert.AreEqual(11L, summary.Acked);
+        Assert.AreEqual(1L, summary.Blocked);
+        Assert.AreEqual(NowMs - 1, summary.LastAckedAt);
+    }
+
+    [TestMethod]
     public async Task SalesSyncOutboxRepository_AndSaleFacade_EnqueueCallerRollbackLeavesNoOutboxMutation()
     {
         using var directDb = TestDb.Create();
