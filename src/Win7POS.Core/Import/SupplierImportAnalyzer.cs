@@ -971,19 +971,19 @@ namespace Win7POS.Core.Import
             return label;
         }
 
+        private static bool HeaderMatchesAlias(string normalizedLabel, string key)
+        {
+            return ExactHeaders.TryGetValue(normalizedLabel, out var keys) &&
+                keys.Contains(key, StringComparer.Ordinal);
+        }
+
         private static string CanonicalHeaderKey(string rawHeader)
         {
-            if (ExactHeaders.TryGetValue(HeaderLabel(rawHeader), out var exact)) return exact[0];
+            var label = HeaderLabel(rawHeader);
+            if (ExactHeaders.TryGetValue(label, out var exact)) return exact[0];
             var fragments = NormalizedHeaderFragments(rawHeader);
-            if (fragments.Count == 0) return string.Empty;
             foreach (var key in HeaderAliasOrder)
-            {
-                string[] aliases;
-                if (!HeaderAliases.TryGetValue(key, out aliases)) continue;
-                if (fragments.Contains(NormalizeHeader(key), StringComparer.Ordinal)) return key;
-                if (aliases.Any(alias => fragments.Contains(NormalizeHeader(alias), StringComparer.Ordinal)))
-                    return key;
-            }
+                if (fragments.Any(fragment => HeaderMatchesAlias(fragment, key))) return key;
             return string.Empty;
         }
 
