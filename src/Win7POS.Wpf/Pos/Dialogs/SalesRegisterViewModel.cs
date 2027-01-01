@@ -630,8 +630,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
             public string TimeText { get; set; }
             public bool IsVoided { get; set; }
             public string VoidedText => IsVoided ? PosLocalization.T("sales.voided") : "";
-            /// <summary>Vendita verde, Reso arancione, Storno rosso.</summary>
-            public string BadgeBrush => IsVoided || Kind == (int)SaleKind.Void ? "#B71C1C" : (Kind == (int)SaleKind.Refund ? "#FF9800" : "#4CAF50");
+            public bool IsVoidBadge => IsVoided || Kind == (int)SaleKind.Void;
+            public bool IsRefundBadge => Kind == (int)SaleKind.Refund;
 
             public event PropertyChangedEventHandler PropertyChanged;
             public void NotifyLanguageChanged()

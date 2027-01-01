@@ -108,7 +108,15 @@ namespace Win7POS.Wpf.Pos.Dialogs
         public CashDrawerPreset DrawerPreset
         {
             get => _drawerPreset;
-            set { _drawerPreset = value; if (value != CashDrawerPreset.Custom) CashDrawerCommand = CashDrawerPresetPolicy.Command(value, null); OnPropertyChanged(); OnPropertyChanged(nameof(IsCustomDrawerPreset)); }
+            set
+            {
+                if (_drawerPreset != value) InvalidateDrawerTest();
+                _drawerPreset = value;
+                if (value != CashDrawerPreset.Custom)
+                    CashDrawerCommand = CashDrawerPresetPolicy.Command(value, null);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsCustomDrawerPreset));
+            }
         }
         public bool IsCustomDrawerPreset => DrawerPreset == CashDrawerPreset.Custom;
         public ScannerTerminator ScannerTerminator { get => _scannerTerminator; set { _scannerTerminator = value; ScannerSettingsChanged(); } }
@@ -231,6 +239,15 @@ namespace Win7POS.Wpf.Pos.Dialogs
             _drawerCommandSent = sent; _drawerPassedAt = null; _drawerTestFailed = !sent;
             OnPropertyChanged(nameof(DrawerHealth)); (ConfirmDrawerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
+        private void InvalidateDrawerTest()
+        {
+            InvalidateQueueFeedback();
+            _drawerPassedAt = null;
+            _drawerCommandSent = _drawerTestFailed = false;
+            OnPropertyChanged(nameof(DrawerHealth));
+            (ConfirmDrawerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
+
         private void InvalidateQueueFeedback()
         {
             System.Threading.Interlocked.Increment(ref _selectionVersion);
@@ -391,10 +408,10 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cashDrawerCommand;
             set
             {
+                if (_cashDrawerCommand == (value ?? string.Empty)) return;
                 _cashDrawerCommand = value ?? string.Empty;
-                _drawerPassedAt = null; _drawerCommandSent = false; _drawerTestFailed = false;
+                InvalidateDrawerTest();
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(DrawerHealth));
                 OnPropertyChanged(nameof(IsCashDrawerCommandValid));
                 OnPropertyChanged(nameof(IsValid));
                 OnPropertyChanged(nameof(CanTestCashDrawer));
@@ -422,13 +439,15 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cashDrawerMode;
             set
             {
-                _cashDrawerMode = string.Equals(value, PrinterKickMode, StringComparison.OrdinalIgnoreCase)
+                var next = string.Equals(value, PrinterKickMode, StringComparison.OrdinalIgnoreCase)
                     ? PrinterKickMode
                     : DisabledMode;
-                _cashDrawerEnabled = string.Equals(_cashDrawerMode, PrinterKickMode, StringComparison.OrdinalIgnoreCase);
+                bool changed = next != _cashDrawerMode;
+                _cashDrawerMode = next;
+                _cashDrawerEnabled = next == PrinterKickMode;
+                if (changed) InvalidateDrawerTest();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CashDrawerEnabled));
-                _drawerPassedAt = null; _drawerCommandSent = false; _drawerTestFailed = false; OnPropertyChanged(nameof(DrawerHealth));
                 OnPropertyChanged(nameof(IsCashDrawerCommandValid));
                 OnPropertyChanged(nameof(IsValid));
                 OnPropertyChanged(nameof(CanTestCashDrawer));
@@ -562,7 +581,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 _ => CanSave);
             CancelCommand = new RelayCommand(
                 _ => RequestClose?.Invoke(false),
-                _ => !_disposed && !IsTestOperationInProgress);
+                _ => !_disposed);
             TestCashDrawerCommand = new RelayCommand(_ => StartCashDrawerTest(), _ => CanTestCashDrawer);
             TestPrintCommand = new RelayCommand(_ => StartPrintTest(), _ => CanTestPrint);
             RefreshPrintersCommand = new RelayCommand(

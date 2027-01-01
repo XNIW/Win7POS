@@ -3034,6 +3034,7 @@ WHERE id = @id;",
                 var host = Window.GetWindow(view);
                 FunctionalCompletionSmoke.Require(keypad.Count(b => b.Command == vm.AppendDigitCommand) == 11 &&
                     keypad.Count(b => b.Command == vm.BackspaceCommand) == 1, "payment keypad buttons");
+                var field = vm.ActiveField;
                 var cash = vm.CashReceived;
                 var card = vm.CardAmount;
                 var size = new Size(view.Width, view.Height);
@@ -3073,9 +3074,27 @@ WHERE id = @id;",
                     Check("1000", "15000");
                     Check("7000", "7691");
                     Check("15000", "0");
+                    vm.CashReceived = vm.CardAmount = "50000000";
+                    vm.ActiveField = PaymentActiveField.Cash;
+                    vm.AppendDigitCommand.Execute("00");
+                    vm.ActiveField = PaymentActiveField.Card;
+                    vm.AppendDigitCommand.Execute("00");
+                    vm.ClearFieldCommand.Execute(null);
+                    bool accepted = false;
+                    void Closed(bool ok) => accepted |= ok;
+                    vm.RequestClose += Closed;
+                    try
+                    {
+                        view.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(view),
+                            Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+                        FunctionalCompletionSmoke.Require(!accepted && !confirm.IsEnabled && !vm.TryConfirm(),
+                            "Enter accepted a rejected cash field");
+                    }
+                    finally { vm.RequestClose -= Closed; }
                 }
                 finally
                 {
+                    vm.ActiveField = field;
                     vm.CashReceived = cash;
                     vm.CardAmount = card;
                     view.Width = size.Width;
@@ -3128,14 +3147,29 @@ WHERE id = @id;",
                     {
                         PosLocalization.Current.SetLanguage(language);
                         var hub = new SettingsHubDialog(syncDisabled: true);
+                        using var printerVm = new PrinterSettingsViewModel { TestReceiptPreview = new string('8', 120) };
+                        var printer = new PrinterSettingsDialog(printerVm);
                         try
                         {
                             var content = (FrameworkElement)hub.DialogContent;
-                            foreach (var pixels in new[] { 1024, 1366 })
+                            foreach (var pixels in new[] { 1024, 1280, 1366 })
                             foreach (var scale in new[] { 1.0, 1.25, 2.0 })
                             {
                                 var size = new Size(Math.Min(760, pixels / scale - 48) - 48,
-                                    Math.Min(620, 768 / scale - 88) - 48);
+                                    Math.Min(620, (pixels == 1280 ? 720 : 768) / scale - 88) - 48);
+                                var body = (FrameworkElement)printer.DialogContent;
+                                var work = new Size(Math.Min(812, pixels / scale - 96),
+                                    Math.Min(632, (pixels == 1280 ? 720 : 768) / scale - 136));
+                                body.Measure(work);
+                                body.Arrange(new Rect(work));
+                                body.UpdateLayout();
+                                var footer = FindVisualDescendants<Button>(body).Single(b => b.IsCancel);
+                                var area = printer.PrinterViewport;
+                                var card = printer.TestReceiptPreviewCard;
+                                var right = card.TranslatePoint(new Point(card.ActualWidth, 0), area).X;
+                                FunctionalCompletionSmoke.Require(IsRenderedWithin(footer, body) && area.ViewportHeight > 0 &&
+                                    card.ActualWidth > 0 && right <= area.ExtentWidth + 1,
+                                    "printer preview or cancel inaccessible " + language + " " + pixels + " " + scale);
                                 content.Measure(size);
                                 content.Arrange(new Rect(size));
                                 content.UpdateLayout();
@@ -3146,7 +3180,7 @@ WHERE id = @id;",
                                     "settings content outside simulated work area " + language + " " + pixels + " " + scale);
                             }
                         }
-                        finally { hub.Close(); }
+                        finally { printer.Close(); hub.Close(); }
                     }
                 }
                 finally { PosLocalization.Current.SetLanguage(saved); }

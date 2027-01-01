@@ -6,7 +6,10 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
              Loaded="OnLoaded" KeyDown="OnKeyDown" PreviewKeyDown="OnPaymentPreviewKeyDown">
-    <Grid Margin="12">
+    <ScrollViewer x:Name="PaymentViewport" Margin="12" Focusable="False"
+                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+    <Grid MinWidth="776" MinHeight="536" Width="{Binding ViewportWidth, ElementName=PaymentViewport}"
+          Height="{Binding ViewportHeight, ElementName=PaymentViewport}">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -294,4 +297,5 @@
             </StackPanel>
         </Grid>
     </Grid>
+    </ScrollViewer>
 </UserControl>

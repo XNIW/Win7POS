@@ -23,7 +23,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         private readonly PaymentReceiptDraft _draft;
         private readonly Func<string, string, Task> _printFiscalToThermal;
 
-        private PaymentActiveField? _rejectedInput;
+        private bool _cashRejected, _cardRejected;
         private string _cashReceived = "";
         private string _cardAmount = "0";
         private PaymentActiveField _activeField = PaymentActiveField.Cash;
@@ -192,7 +192,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cashReceived;
             set
             {
-                if (_rejectedInput == PaymentActiveField.Cash) _rejectedInput = null;
+                _cashRejected = false;
                 _cashReceived = value ?? string.Empty;
                 OnPropertyChanged();
                 NotifyDerived();
@@ -204,7 +204,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cardAmount;
             set
             {
-                if (_rejectedInput == PaymentActiveField.Card) _rejectedInput = null;
+                _cardRejected = false;
                 _cardAmount = value ?? string.Empty;
                 OnPropertyChanged();
                 NotifyDerived();
@@ -212,7 +212,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         }
 
         public string ChangeDueText => MoneyClp.Format(ChangeDueMinor);
-        private bool HasInvalidAmount => _rejectedInput.HasValue || CashAmountMinor < 0 || CardAmountMinor < 0;
+        private bool HasInvalidAmount => _cashRejected || _cardRejected || CashAmountMinor < 0 || CardAmountMinor < 0;
         public PaymentBalance Balance => HasInvalidAmount ? PaymentBalance.Invalid
             : IsCardOverBalance ? PaymentBalance.CardExcess
             : MissingAmountMinor > 0 ? PaymentBalance.Missing
@@ -496,7 +496,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         private void RejectAmount(PaymentActiveField field)
         {
-            _rejectedInput = field;
+            if (field == PaymentActiveField.Cash) _cashRejected = true;
+            else _cardRejected = true;
             NotifyDerived();
         }
 

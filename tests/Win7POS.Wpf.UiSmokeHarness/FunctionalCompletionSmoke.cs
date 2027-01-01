@@ -108,6 +108,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await CheckAsync(results, "F07_settings_rollback", async () =>
             {
                 VerifyPaymentAmounts();
+                VerifyIndependentTenderErrors(options);
                 await VerifyPreferencesAsync(options);
                 await VerifyCloseDuringPreferenceWriteAsync(options);
                 var service = new PosWorkflowService();
@@ -352,6 +353,46 @@ BEGIN SELECT RAISE(ABORT,'synthetic preference failure'); END;");
                 Restore(AppSettingKeys.UiLanguage, previousLanguage);
                 Restore(AppSettingKeys.PosCartViewMode, previousView);
                 loc.SetLanguage(prior);
+            }
+        }
+
+        internal static void VerifyIndependentTenderErrors(PosDbOptions options)
+        {
+            using var db = new SqliteConnectionFactory(options).Open();
+            string Snapshot() => db.ExecuteScalar<string>(@"SELECT
+                (SELECT count(*) FROM sales) || '/' || (SELECT count(*) FROM sales_sync_outbox) ||
+                '/' || ifnull((SELECT value FROM app_settings WHERE key='fiscal.boletaNumber'),'unset')");
+            string before = Snapshot();
+            foreach (var reverse in new[] { false, true })
+            {
+                // In reverse, card alone pays exactly. A card-over-balance error must not mask a lost rejection.
+                int closed = 0, printed = 0;
+                using var vm = new PaymentViewModel(reverse ? 50000000 : 2000, printFiscalToThermal:
+                    (_, __) => { printed++; return Task.CompletedTask; });
+                vm.RequestClose += ok => { if (ok) closed++; };
+                void RejectBoth()
+                {
+                    vm.CashReceived = vm.CardAmount = "50000000";
+                    vm.ActiveField = reverse ? PaymentActiveField.Card : PaymentActiveField.Cash;
+                    vm.AppendDigitCommand.Execute("00");
+                    vm.ActiveField = reverse ? PaymentActiveField.Cash : PaymentActiveField.Card;
+                    vm.AppendDigitCommand.Execute("00");
+                    Require(vm.CashReceived == "50000000" && vm.CardAmount == "50000000", "rejection changed tender");
+                }
+                RejectBoth();
+                vm.ClearFieldCommand.Execute(null);
+                vm.ConfirmCommand.Execute(null);
+                Require(vm.CashReceived == (reverse ? "0" : "50000000") && vm.CardAmount == (reverse ? "50000000" : "0") &&
+                    vm.Balance == PaymentBalance.Invalid && !vm.ConfirmCommand.CanExecute(null) && !vm.TryConfirm() &&
+                    closed == 0 && printed == 0 && Snapshot() == before, "one cleared field released the other rejection");
+                if (reverse) vm.CardAmount = "50000000"; else vm.CashReceived = "2000";
+                Require(vm.IsValid && vm.TryConfirm() && closed == 1, "manual correction did not release confirmation");
+                RejectBoth();
+                vm.SetExactTotalCommand.Execute(null);
+                Require(vm.IsValid && vm.CardAmount == "0" && vm.Balance == PaymentBalance.Exact, "exact replacement failed");
+                RejectBoth();
+                vm.PayAllCardCommand.Execute(null);
+                Require(vm.IsValid && vm.CashReceived == "0" && vm.Balance == PaymentBalance.Exact, "card replacement failed");
             }
         }
 

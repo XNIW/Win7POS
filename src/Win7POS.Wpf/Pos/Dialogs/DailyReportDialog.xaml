@@ -29,7 +29,7 @@
         </ScrollViewer>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="{StaticResource DialogFooterMargin}">
-            <TextBlock Text="{Binding Status, Mode=OneWay}" VerticalAlignment="Center" Foreground="#888" FontSize="10" Margin="0,0,10,0" MaxWidth="380" TextTrimming="CharacterEllipsis"
+            <TextBlock Text="{Binding Status, Mode=OneWay}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" Margin="0,0,10,0" MaxWidth="380" TextTrimming="CharacterEllipsis"
                        Visibility="{Binding ShowFooterStatus, Converter={StaticResource BoolToVis}}"/>
             <Button MinWidth="100" IsCancel="True" Style="{StaticResource DialogCancelButtonStyle}" Click="Close_Click">
                 <StackPanel Style="{StaticResource IconButtonContent}">

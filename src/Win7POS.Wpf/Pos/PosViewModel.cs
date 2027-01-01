@@ -1570,32 +1570,7 @@ namespace Win7POS.Wpf.Pos
                         vm.RecordTestResult(version, PosPrintResult.Failure(ex).Message);
                     }
                 };
-                testCashDrawerHandler = async (name, cmd) =>
-                {
-                    var version = vm.SelectionVersion;
-                    if (!vm.IsCurrent) return;
-                    try
-                    {
-                        var demandPermission = CreateBoundHardwarePermissionDemand();
-                        demandPermission();
-                        await _service.TestCashDrawerAsync(name, cmd, () =>
-                        {
-                            demandPermission();
-                            if (!vm.IsCurrent || version != vm.SelectionVersion)
-                                throw new InvalidOperationException(PosLocalization.T("hardware.warningQueue"));
-                        }).ConfigureAwait(true);
-                        if (!vm.IsCurrent || version != vm.SelectionVersion) return;
-                        vm.RecordDrawerCommandSent(true);
-                        SetStatus(PosLocalization.Current.Text("printer.commandSent"), PosNoticeSeverity.Success);
-                    }
-                    catch (Exception ex)
-                    {
-                        if (!vm.IsCurrent || version != vm.SelectionVersion) return;
-                        vm.RecordDrawerCommandSent(false);
-                        SetStatus(PosLocalization.Current.Format("printer.testError", ex.Message), PosNoticeSeverity.Error);
-                        ModernMessageDialog.Show(DialogOwnerHelper.GetSafeOwner(), PosLocalization.Current.Text("printer.testDrawer"), ex.Message);
-                    }
-                };
+                testCashDrawerHandler = (name, cmd) => TestDrawerFromSettingsAsync(vm, name, cmd);
 
                 vm.RefreshPrintersRequested += refreshPrintersHandler;
                 vm.TestPrintRequested += testPrintHandler;
@@ -1707,6 +1682,33 @@ namespace Win7POS.Wpf.Pos
             finally
             {
                 IsBusy = false;
+            }
+        }
+
+        internal async Task TestDrawerFromSettingsAsync(PrinterSettingsViewModel vm, string name, string cmd)
+        {
+            var version = vm.SelectionVersion;
+            if (!vm.IsCurrent) return;
+            try
+            {
+                var demandPermission = CreateBoundHardwarePermissionDemand();
+                demandPermission();
+                await _service.TestCashDrawerAsync(name, cmd, () =>
+                {
+                    demandPermission();
+                    if (!vm.IsCurrent || version != vm.SelectionVersion)
+                        throw new InvalidOperationException(PosLocalization.T("hardware.warningQueue"));
+                }).ConfigureAwait(true);
+                if (!vm.IsCurrent || version != vm.SelectionVersion) return;
+                vm.RecordDrawerCommandSent(true);
+                SetStatus(PosLocalization.Current.Text("printer.commandSent"), PosNoticeSeverity.Success);
+            }
+            catch (Exception ex)
+            {
+                if (!vm.IsCurrent || version != vm.SelectionVersion) return;
+                vm.RecordDrawerCommandSent(false);
+                SetStatus(PosLocalization.Current.Format("printer.testError", ex.Message), PosNoticeSeverity.Error);
+                ModernMessageDialog.Show(DialogOwnerHelper.GetSafeOwner(), PosLocalization.Current.Text("printer.testDrawer"), ex.Message);
             }
         }
 
