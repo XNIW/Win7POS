@@ -106,6 +106,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             });
             await CheckAsync(results, "F07_settings_rollback", async () =>
             {
+                VerifyPaymentAmounts();
                 var service = new PosWorkflowService();
                 await service.SetPrinterSettingsAsync(new PosPrinterSettings { PrinterName = "before", Copies = 1, CashDrawerMode = "disabled" }, () => { }, "qa_fixture");
                 var factory = new SqliteConnectionFactory(options);
@@ -235,6 +236,47 @@ WHEN NEW.key = 'printer.copies' BEGIN SELECT RAISE(ABORT, 'injected settings fai
                 await Task.CompletedTask;
             });
             return (results.Count == 0 || results.Any(x => x.StartsWith("FAIL")) ? "FAIL" : "PASS") + Environment.NewLine + string.Join(Environment.NewLine, results);
+        }
+
+        internal static void VerifyPaymentAmounts()
+        {
+            var draft = new PaymentReceiptDraft { ShopInfo = new Win7POS.Core.Receipt.ReceiptShopInfo() };
+            using var vm = new PaymentViewModel(2000, draft);
+            var original = vm.FiscalPreviewText;
+            int notifications = 0;
+            vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.FiscalPreviewText)) notifications++; };
+            void Check(string cash, string card, PaymentBalance balance, bool valid)
+            {
+                vm.CashReceived = cash;
+                vm.CardAmount = card;
+                Require(vm.Balance == balance && vm.IsValid == valid && vm.ConfirmCommand.CanExecute(null) == valid &&
+                    !string.IsNullOrEmpty(vm.RestoOrMissingDisplay), "incorrect payment state " + balance);
+            }
+            Check("1500", "0", PaymentBalance.Missing, false);
+            Require(vm.MissingAmountMinor == 500, "incorrect missing cash");
+            Check("1000", "1500", PaymentBalance.CardExcess, false);
+            Check("1000", "1000", PaymentBalance.Exact, true);
+            Check("2500", "0", PaymentBalance.Change, true);
+            Require(vm.ChangeDueMinor == 500, "incorrect change");
+            Check("50000000", "0", PaymentBalance.Change, true);
+            vm.AppendDigitCommand.Execute("00");
+            Require(vm.CashReceived == "50000000" && !vm.TryConfirm(), "00 overflow accepted");
+            Check("2147483647", "1", PaymentBalance.CardExcess, false);
+            Require(vm.TotalPaidText == "2147483648", "tender sum wrapped");
+            vm.AddQuickAmountCommand.Execute("1000");
+            Require(vm.CashReceived == "2147483647" && vm.CardAmount == "1" && !vm.TryConfirm(), "invalid quick mutated payment");
+            Check("2147483648", "1", PaymentBalance.Invalid, false);
+            vm.AddQuickAmountCommand.Execute("500");
+            Require(vm.CardAmount == "1" && !vm.TryConfirm(), "invalid manual amount accepted");
+            Check("1000", "0", PaymentBalance.Missing, false);
+            vm.AddQuickAmountCommand.Execute("1000");
+            Require(vm.IsValid && vm.Balance == PaymentBalance.Exact, "quick correction blocked");
+            Require(vm.FiscalPreviewText == original && notifications == 0, "tender rerendered fiscal preview");
+            vm.NextBoletaNumber++;
+            Require(vm.FiscalPreviewText != original && notifications == 1, "fiscal number stale");
+            draft.ShopInfo.Name = "QA changed";
+            vm.CashReceived = "2100";
+            Require(vm.FiscalPreviewText.Contains("QA changed") && notifications == 2, "fiscal header stale");
         }
 
         internal static async Task CheckAsync(List<string> results, string name, Func<Task> test)

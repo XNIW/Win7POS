@@ -187,8 +187,32 @@
                 <TextBlock Grid.Row="4" Margin="0,0,0,4" FontSize="11" Foreground="Gray">
                     <Run Text="{Binding PaidLabelPrefix, Mode=OneWay}"/><Run Text="{Binding TotalPaidText, Mode=OneWay}"/>
                 </TextBlock>
-                <Border Grid.Row="5" Margin="0,0,0,12" Padding="12,10" Background="#E8F5E9" CornerRadius="8" BorderBrush="#4CAF50" BorderThickness="1">
-                    <TextBlock FontSize="22" FontWeight="Bold" Foreground="#2E7D32"
+                <Border Grid.Row="5" Margin="0,0,0,10" Padding="10,8" CornerRadius="8" BorderThickness="1">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="#FCE8E9"/>
+                            <Setter Property="BorderBrush" Value="#A12A37"/>
+                            <Setter Property="TextElement.Foreground" Value="#861B29"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Balance}" Value="Missing">
+                                    <Setter Property="Background" Value="#FFF2D8"/>
+                                    <Setter Property="BorderBrush" Value="#B56B08"/>
+                                    <Setter Property="TextElement.Foreground" Value="#714000"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Balance}" Value="Exact">
+                                    <Setter Property="Background" Value="#E7F5EB"/>
+                                    <Setter Property="BorderBrush" Value="#36865D"/>
+                                    <Setter Property="TextElement.Foreground" Value="#155F39"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Balance}" Value="Change">
+                                    <Setter Property="Background" Value="#EFE9FA"/>
+                                    <Setter Property="BorderBrush" Value="#7B5A8E"/>
+                                    <Setter Property="TextElement.Foreground" Value="#50316D"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock FontSize="20" FontWeight="Bold" TextWrapping="Wrap" Foreground="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource AncestorType=Border}}"
                                Text="{Binding RestoOrMissingDisplay, Mode=OneWay}"
                                AutomationProperties.AutomationId="Payment.BalanceStatus"
                                AutomationProperties.LiveSetting="Polite"/>
