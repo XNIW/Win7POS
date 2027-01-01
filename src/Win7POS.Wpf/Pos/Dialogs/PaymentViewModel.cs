@@ -222,7 +222,9 @@ namespace Win7POS.Wpf.Pos.Dialogs
             : IsCardOverBalance ? PosLocalization.T("payment.cardOverBalance")
             : IsValid ? string.Empty : PosLocalization.F("payment.missing", MoneyClp.Format(MissingAmountMinor));
 
-        public string RestoOrMissingDisplay => !IsValid ? MissingAmountText
+        public string RestoOrMissingDisplay => !HasInvalidAmount && IsCardOverBalance
+            ? PosLocalization.F("payment.cardExcess", MoneyClp.Format(CardAmountMinor - Math.Max(0, _totalDueMinor - CashAmountMinor)))
+            : !IsValid ? MissingAmountText
             : ChangeDueMinor == 0 ? PosLocalization.T("payment.exactPaid")
             : PosLocalization.F("payment.changeCashOnly", ChangeDueText);
 
