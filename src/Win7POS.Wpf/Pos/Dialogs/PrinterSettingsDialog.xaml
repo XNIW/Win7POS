@@ -31,8 +31,8 @@
         <ScrollViewer x:Name="PrinterViewport" Grid.Row="1" Focusable="False"
                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
         <Border MinWidth="748" MinHeight="340"
-                Width="{Binding ViewportWidth, ElementName=PrinterViewport}"
-                Height="{Binding ViewportHeight, ElementName=PrinterViewport}"
+                Width="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
+                Height="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
                 Background="#FCFBFE"
                 BorderBrush="#E4DBEF"
                 BorderThickness="1"

@@ -34,7 +34,7 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="PrintReceiptLabel" Grid.Column="0" Text="{loc:Loc payment.printReceipt}" FontSize="15" FontWeight="SemiBold" Foreground="#2E2236" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="PrintReceiptLabel" TextWrapping="Wrap" Grid.Column="0" Text="{loc:Loc payment.printReceipt}" FontSize="15" FontWeight="SemiBold" Foreground="#2E2236" VerticalAlignment="Center"/>
                     <ToggleButton Grid.Column="1" Style="{StaticResource TinyToggleSwitchStyle}"
                                   IsChecked="{Binding ShouldPrint, Mode=TwoWay}"
                                   Margin="6,0,0,0" VerticalAlignment="Center"
@@ -52,15 +52,20 @@
                     </StackPanel>
                 </ScrollViewer>
                 <!-- Boleta fiscale: numero e stampa automatica diretta -->
-                <GroupBox Grid.Row="2" Header="{loc:Loc payment.fiscalBoleta}" Margin="0,6,0,0" Padding="5"
+                <GroupBox Grid.Row="2" Margin="0,6,0,0" Padding="5"
                           BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                    <GroupBox.Header>
+                        <TextBlock Text="{loc:Loc payment.fiscalBoleta}" TextWrapping="Wrap" MaxWidth="132"/>
+                    </GroupBox.Header>
                     <StackPanel>
                         <Button x:Name="BoletaNumberButton"
                                 MinWidth="72" MinHeight="26" Padding="4,2" Margin="0,0,0,6"
                                 HorizontalAlignment="Left"
-                                Content="{Binding NextBoletaNumberLabel}"
+                                AutomationProperties.Name="{Binding NextBoletaNumberLabel}"
                                 FontWeight="SemiBold" FontSize="11"
-                                Cursor="Hand" Click="BoletaNumberButton_Click" Focusable="False"/>
+                                Cursor="Hand" Click="BoletaNumberButton_Click" Focusable="False">
+                            <TextBlock Text="{Binding NextBoletaNumberLabel}" TextWrapping="Wrap"/>
+                        </Button>
                         <Grid Margin="0,2,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -89,7 +94,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="{loc:Loc payment.fiscalPrintStatus}" FontWeight="SemiBold" FontSize="12" Foreground="#555" Margin="0,0,0,10"/>
+                <TextBlock Grid.Row="0" Text="{loc:Loc payment.fiscalPrintStatus}" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="12" Foreground="#555" Margin="0,0,0,10"/>
                 <Border Grid.Row="1" Background="#FAFAFA" CornerRadius="6" BorderBrush="#E5E5E5" BorderThickness="1" Padding="12">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                   VerticalContentAlignment="Center" Focusable="False">
@@ -123,26 +128,26 @@
                 <Button Content="+ 1000" Margin="0,0,0,6" Style="{StaticResource SecondaryButtonStyle}" MinHeight="40" FontSize="15" Focusable="False"
                         Command="{Binding AddQuickAmountCommand}" CommandParameter="1000"/>
                 <TextBlock Text="{loc:Loc payment.amount}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,10,0,4"/>
-                <Button Margin="0,0,0,6" Style="{StaticResource OutlineButtonStyle}" MinHeight="38" FontSize="14" Focusable="False"
+                <Button Margin="0,0,0,6" Style="{StaticResource OutlineButtonStyle}" MinHeight="38" FontSize="14" Padding="4,2" Focusable="False"
                         Command="{Binding SetRoundedTotalCommand}">
-                    <StackPanel Style="{StaticResource IconButtonContent}">
+                    <DockPanel VerticalAlignment="Center">
                         <Path Data="{StaticResource IconPay}" Style="{StaticResource ButtonIconPathStyle}"/>
-                        <TextBlock Text="{loc:Loc payment.round}" Margin="8,0,0,0"/>
-                    </StackPanel>
+                        <TextBlock Text="{loc:Loc payment.round}" Margin="5,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
                 </Button>
-                <Button Margin="0,0,0,6" Style="{StaticResource OutlineButtonStyle}" MinHeight="38" FontSize="14" Focusable="False"
+                <Button Margin="0,0,0,6" Style="{StaticResource OutlineButtonStyle}" MinHeight="38" FontSize="14" Padding="4,2" Focusable="False"
                         Command="{Binding SetExactTotalCommand}">
-                    <StackPanel Style="{StaticResource IconButtonContent}">
+                    <DockPanel VerticalAlignment="Center">
                         <Path Data="{StaticResource IconPay}" Style="{StaticResource ButtonIconPathStyle}"/>
-                        <TextBlock Text="{loc:Loc payment.exactAmount}" Margin="8,0,0,0"/>
-                    </StackPanel>
+                        <TextBlock Text="{loc:Loc payment.exactAmount}" Margin="5,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
                 </Button>
-                <Button Margin="0,0,0,6" Style="{StaticResource OutlineButtonStyle}" MinHeight="38" FontSize="14" Focusable="False"
+                <Button Margin="0,0,0,6" Style="{StaticResource OutlineButtonStyle}" MinHeight="38" FontSize="14" Padding="4,2" Focusable="False"
                         Command="{Binding PayAllCardCommand}">
-                    <StackPanel Style="{StaticResource IconButtonContent}">
+                    <DockPanel VerticalAlignment="Center">
                         <Path Data="{StaticResource IconPay}" Style="{StaticResource ButtonIconPathStyle}"/>
-                        <TextBlock Text="{loc:Loc payment.allCard}" Margin="8,0,0,0"/>
-                    </StackPanel>
+                        <TextBlock Text="{loc:Loc payment.allCard}" Margin="5,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
                 </Button>
             </StackPanel>
         </Border>

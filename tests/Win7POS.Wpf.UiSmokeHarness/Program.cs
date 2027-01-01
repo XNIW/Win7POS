@@ -3040,13 +3040,19 @@ WHERE id = @id;",
                 var size = new Size(view.Width, view.Height);
                 try
                 {
-                    foreach (var viewport in new[] { new Size(1024, 660), size })
+                    foreach (var viewport in new[] { new Size(1024, 660), new Size(800, 560), size })
                     {
                         view.Width = viewport.Width;
                         view.Height = viewport.Height;
                         view.UpdateLayout();
                         FunctionalCompletionSmoke.Require(view.ActualWidth == viewport.Width && view.ActualHeight == viewport.Height,
                             "payment viewport not applied");
+                        var quick = FindVisualDescendants<Button>(view).Where(b => b.Command == vm.SetRoundedTotalCommand ||
+                            b.Command == vm.SetExactTotalCommand || b.Command == vm.PayAllCardCommand).ToArray();
+                        FunctionalCompletionSmoke.Require(quick.Length == 3 && quick.All(b =>
+                            FindVisualDescendants<TextBlock>(b).Any(t => !string.IsNullOrEmpty(t.Text) &&
+                                t.TextWrapping == TextWrapping.Wrap && IsRenderedWithin(t, b))),
+                            "quick payment labels clipped");
                         foreach (var b in keypad)
                         {
                             var bounds = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));
@@ -3165,6 +3171,10 @@ WHERE id = @id;",
                                 body.UpdateLayout();
                                 var footer = FindVisualDescendants<Button>(body).Single(b => b.IsCancel);
                                 var area = printer.PrinterViewport;
+                                var frame = (FrameworkElement)area.Content;
+                                FunctionalCompletionSmoke.Require(!double.IsNaN(frame.Width) && !double.IsNaN(frame.Height) &&
+                                    Math.Abs(frame.Width - area.ViewportWidth) < 1 && Math.Abs(frame.Height - area.ViewportHeight) < 1,
+                                    "printer frame detached from its viewport");
                                 var card = printer.TestReceiptPreviewCard;
                                 var right = card.TranslatePoint(new Point(card.ActualWidth, 0), area).X;
                                 FunctionalCompletionSmoke.Require(IsRenderedWithin(footer, body) && area.ViewportHeight > 0 &&
