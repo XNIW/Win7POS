@@ -17,6 +17,7 @@ using Win7POS.Wpf.Pos;
 using Win7POS.Wpf.Pos.Dialogs;
 using Win7POS.Wpf.Products;
 using Win7POS.Wpf.Infrastructure;
+using Win7POS.Wpf.Localization;
 
 namespace Win7POS.Wpf.UiSmokeHarness
 {
@@ -107,6 +108,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             await CheckAsync(results, "F07_settings_rollback", async () =>
             {
                 VerifyPaymentAmounts();
+                await VerifyPreferencesAsync(options);
                 var service = new PosWorkflowService();
                 await service.SetPrinterSettingsAsync(new PosPrinterSettings { PrinterName = "before", Copies = 1, CashDrawerMode = "disabled" }, () => { }, "qa_fixture");
                 var factory = new SqliteConnectionFactory(options);
@@ -236,6 +238,70 @@ WHEN NEW.key = 'printer.copies' BEGIN SELECT RAISE(ABORT, 'injected settings fai
                 await Task.CompletedTask;
             });
             return (results.Count == 0 || results.Any(x => x.StartsWith("FAIL")) ? "FAIL" : "PASS") + Environment.NewLine + string.Join(Environment.NewLine, results);
+        }
+
+        internal static async Task VerifyPreferencesAsync(PosDbOptions options)
+        {
+            var service = new PosWorkflowService();
+            var factory = new SqliteConnectionFactory(options);
+            var settings = new SettingsRepository(factory);
+            var loc = PosLocalization.Current;
+            var prior = loc.CurrentLanguage;
+            var previousLanguage = await settings.GetStringAsync(AppSettingKeys.UiLanguage);
+            var previousView = await service.GetCartViewModeAsync();
+            using var vm = new PosViewModel(service);
+            try
+            {
+                await loc.SetLanguageAsync(settings, "it");
+                await vm.SetCartViewModeAsync(CartViewMode.Rows);
+                using (var db = factory.Open())
+                    db.Execute(@"CREATE TRIGGER reject_preference BEFORE UPDATE ON app_settings
+WHEN (NEW.key='ui.language' AND NEW.value='en') OR (NEW.key='pos.cart.view_mode' AND NEW.value='grid')
+BEGIN SELECT RAISE(ABORT,'synthetic preference failure'); END;");
+                try
+                {
+                    bool rejected = false;
+                    try { await loc.SetLanguageAsync(settings, "en"); }
+                    catch (Microsoft.Data.Sqlite.SqliteException) { rejected = true; }
+                    Require(rejected && loc.CurrentLanguage == "it" &&
+                        CultureInfo.DefaultThreadCurrentUICulture.Name == "it-IT" &&
+                        await settings.GetStringAsync(AppSettingKeys.UiLanguage) == "it", "language failure diverged");
+                    Require(!await vm.SetCartViewModeAsync(CartViewMode.Grid) && vm.CartViewMode == CartViewMode.Rows &&
+                        await service.GetCartViewModeAsync() == "rows", "cart failure diverged");
+                }
+                finally
+                {
+                    using var db = factory.Open();
+                    db.Execute("DROP TRIGGER reject_preference");
+                }
+
+                var feedback = new PreferenceFeedback();
+                var early = feedback.Begin();
+                var late = feedback.Begin();
+                Require(feedback.Complete(late, true) && !feedback.Complete(early, false) &&
+                    feedback.StatusKey == "settings.saved", "old feedback replaced recent result");
+                await Task.WhenAll(loc.SetLanguageAsync(settings, "en"), loc.SetLanguageAsync(settings, "es"),
+                    vm.SetCartViewModeAsync(CartViewMode.Grid), vm.SetCartViewModeAsync(CartViewMode.Rows));
+                Require(loc.CurrentLanguage == "es" && vm.CartViewMode == CartViewMode.Rows,
+                    "last rapid preference lost");
+                loc.SetLanguage("it");
+                await loc.LoadAsync(new SettingsRepository(new SqliteConnectionFactory(options)));
+                var reopened = new PosWorkflowService();
+                Require(loc.CurrentLanguage == "es" && await reopened.GetCartViewModeAsync() == "rows",
+                    "reopened preferences diverged");
+            }
+            finally
+            {
+                using var db = factory.Open();
+                void Restore(string key, string value)
+                {
+                    if (value == null) db.Execute("DELETE FROM app_settings WHERE key=@key", new { key });
+                    else db.Execute("UPDATE app_settings SET value=@value WHERE key=@key", new { key, value });
+                }
+                Restore(AppSettingKeys.UiLanguage, previousLanguage);
+                Restore(AppSettingKeys.PosCartViewMode, previousView);
+                loc.SetLanguage(prior);
+            }
         }
 
         internal static void VerifyPaymentAmounts()

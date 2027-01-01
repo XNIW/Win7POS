@@ -311,16 +311,35 @@ namespace Win7POS.Wpf.Pos
                 ? PosLocalization.Current.Format("pos.cart.quantityReady", PendingInputQuantity.Value)
                 : string.Empty;
 
-        public async Task SetCartViewModeAsync(CartViewMode mode)
+        internal string PrinterConfiguration
+        {
+            get
+            {
+                if (App.IsSafeStart || !_printerSettings.ReceiptEnabled) return PosLocalization.T("hardware.disabled");
+                var queue = _printerSettings.PrinterName;
+                if (string.IsNullOrWhiteSpace(queue))
+                {
+                    if (!_printerSettings.AllowWindowsDefault) return PosLocalization.T("settings.noPrinter");
+                    queue = PosLocalization.T("settings.defaultPrinter");
+                }
+                return PosLocalization.F("settings.configuredPrinter", queue);
+            }
+        }
+
+        private readonly SemaphoreSlim _cartPreferenceGate = new SemaphoreSlim(1, 1);
+
+        public async Task<bool> SetCartViewModeAsync(CartViewMode mode)
         {
             var normalized = mode == CartViewMode.Grid
                 ? CartViewMode.Grid
                 : CartViewMode.Rows;
-            ApplyCartViewMode(normalized);
+            await _cartPreferenceGate.WaitAsync().ConfigureAwait(true);
             try
             {
                 await _service.SetCartViewModeAsync(
                     CartViewModeSetting.Serialize(normalized)).ConfigureAwait(true);
+                if (!_disposed) ApplyCartViewMode(normalized);
+                return true;
             }
             catch (Exception ex)
             {
@@ -328,10 +347,11 @@ namespace Win7POS.Wpf.Pos
                 SetStatus(
                     PosLocalization.Current.Text("settings.cartView.saveError"),
                     PosNoticeSeverity.Error);
+                return false;
             }
             finally
             {
-                RequestFocusBarcode();
+                _cartPreferenceGate.Release();
             }
         }
 
@@ -582,6 +602,7 @@ namespace Win7POS.Wpf.Pos
 
         private async Task LoadCartViewModeAsync()
         {
+            await _cartPreferenceGate.WaitAsync().ConfigureAwait(true);
             try
             {
                 var stored = await _service.GetCartViewModeAsync().ConfigureAwait(true);
@@ -592,6 +613,7 @@ namespace Win7POS.Wpf.Pos
                 ApplyCartViewMode(CartViewMode.Rows);
                 _logger.LogError(ex, "POS cart view preference load failed; rows fallback applied");
             }
+            finally { _cartPreferenceGate.Release(); }
         }
 
         private void ApplyCartViewMode(CartViewMode mode)

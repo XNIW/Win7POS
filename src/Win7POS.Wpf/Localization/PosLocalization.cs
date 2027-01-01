@@ -103,18 +103,31 @@ namespace Win7POS.Wpf.Localization
         public event EventHandler LanguageChanged;
         public event PropertyChangedEventHandler PropertyChanged;
 
+        private readonly SemaphoreSlim _languageGate = new SemaphoreSlim(1, 1);
+
         public async Task LoadAsync(SettingsRepository settings)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
-            var stored = await settings.GetStringAsync(AppSettingKeys.UiLanguage).ConfigureAwait(false);
-            SetLanguage(stored);
+            await _languageGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                var stored = await Task.Run(() => settings.GetStringAsync(AppSettingKeys.UiLanguage)).ConfigureAwait(true);
+                SetLanguage(stored);
+            }
+            finally { _languageGate.Release(); }
         }
 
         public async Task SetLanguageAsync(SettingsRepository settings, string languageCode)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
-            var normalized = SetLanguage(languageCode);
-            await settings.SetStringAsync(AppSettingKeys.UiLanguage, normalized).ConfigureAwait(false);
+            var normalized = NormalizeLanguage(languageCode);
+            await _languageGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                await Task.Run(() => settings.SetStringAsync(AppSettingKeys.UiLanguage, normalized)).ConfigureAwait(true);
+                SetLanguage(normalized);
+            }
+            finally { _languageGate.Release(); }
         }
 
         public string SetLanguage(string languageCode)
@@ -800,6 +813,13 @@ namespace Win7POS.Wpf.Localization
             new TranslationEntry("refund.zero", "Zero", "Cero", "Azzera", "清零"),
 
             new TranslationEntry("settings.shopTitle", "Official shop data", "Datos oficiales del local", "Dati negozio ufficiali", "官方店铺数据"),
+            new TranslationEntry("settings.saving", "Saving…", "Guardando…", "Salvataggio…", "正在保存…"),
+            new TranslationEntry("settings.saved", "Saved", "Guardado", "Salvato", "已保存"),
+            new TranslationEntry("settings.saveFailed", "Not saved · select again to retry", "Sin guardar · vuelve a elegir", "Non salvato · scegli di nuovo", "未保存 · 请重新选择"),
+            new TranslationEntry("settings.configuredPrinter", "Configured · {0}", "Configurada · {0}", "Configurata · {0}", "已配置 · {0}"),
+            new TranslationEntry("settings.defaultPrinter", "Windows default", "Predeterminada de Windows", "Predefinita Windows", "Windows 默认"),
+            new TranslationEntry("settings.noPrinter", "No printer selected", "Sin impresora seleccionada", "Nessuna stampante scelta", "未选择打印机"),
+            new TranslationEntry("settings.currentLanguage", "English", "Español", "Italiano", "简体中文"),
             new TranslationEntry("settings.hubIntro", "Choose what you want to configure.", "Elige que quieres configurar.", "Scegli cosa configurare.", "选择要配置的内容。"),
             new TranslationEntry("settings.groupStore", "Store and checkout", "Local y caja", "Negozio e cassa", "店铺与收银"),
             new TranslationEntry("settings.groupWorkstation", "Workstation", "Puesto de caja", "Postazione", "收银工作站"),

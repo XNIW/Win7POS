@@ -150,10 +150,10 @@
         </Border>
         <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="border" Property="Opacity" Value="0.9"/>
+                <Setter TargetName="border" Property="Opacity" Value="0.96"/>
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="border" Property="Opacity" Value="0.85"/>
+                <Setter TargetName="border" Property="Opacity" Value="0.91"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource FocusBrush}"/>
@@ -197,9 +197,9 @@
     <!-- Primary action button (Paga, Conferma, Recupera) -->
     <Style x:Key="PrimaryButtonStyle" TargetType="Button">
         <Setter Property="Template" Value="{StaticResource RoundedButtonTemplate}"/>
-        <Setter Property="Background" Value="{StaticResource PrimaryLighterBrush}"/>
+        <Setter Property="Background" Value="{StaticResource PrimaryBrush}"/>
         <Setter Property="Foreground" Value="White"/>
-        <Setter Property="BorderBrush" Value="{StaticResource PrimaryLighterBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="16,10"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
@@ -259,7 +259,7 @@
     <Style x:Key="AccentButtonStyle" TargetType="Button">
         <Setter Property="Template" Value="{StaticResource RoundedButtonTemplate}"/>
         <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-        <Setter Property="Foreground" Value="White"/>
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="12,8"/>
@@ -703,14 +703,23 @@
     </Style>
 
     <Style x:Key="CompactSettingsCardButtonStyle" TargetType="Button" BasedOn="{StaticResource OutlineButtonStyle}">
-        <Setter Property="MinHeight" Value="72"/>
+        <Setter Property="MinHeight" Value="66"/>
         <Setter Property="Margin" Value="4"/>
-        <Setter Property="Padding" Value="12,10"/>
+        <Setter Property="Padding" Value="12,8"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Background" Value="White"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="#F5EFFA"/>
+                <Setter Property="BorderBrush" Value="{StaticResource PrimaryLightBrush}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="#EAE1F3"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="SettingsSectionHeaderTextStyle" TargetType="TextBlock">
