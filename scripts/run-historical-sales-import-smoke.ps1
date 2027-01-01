@@ -130,7 +130,12 @@ function Invoke-HistoryProcessProbes([string]$Data,$Context,[string]$Harness,[st
                 if($result.ExitCode -ne $case.expected -or $result.TimedOut -or -not $result.CleanupSucceeded -or $result.OrphanRemaining -or $proof.runId -cne $Context.runId -or $proof.runNonce -cne $Context.runNonce -or $proof.pid -ne $result.ProcessId -or $proof.entryPoint -cne $case.entry -or [DateTimeOffset]::Parse($proof.creationTimeUtc).UtcTicks -ne $result.Identity.creationTicks -or $proof.writeStarted -ne $false -or (-not $overlapped) -or -not $sameIdentity) {throw 'qa_history_contender_failed'}
                 $state.cases.Add(@{id=$case.id;exitCode=$result.ExitCode;stage=$proof.stage;writeStarted=$proof.writeStarted;overlapped=$overlapped})
             }
-        }finally{[IO.File]::WriteAllText($release,$Context.runNonce,[Text.UTF8Encoding]::new($false))}
+        } finally {
+            # Publish the complete nonce in one same-directory rename.
+            $pendingRelease = $release + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+            [IO.File]::WriteAllText($pendingRelease,$Context.runNonce,[Text.UTF8Encoding]::new($false))
+            [IO.File]::Move($pendingRelease,$release)
+        }
     }.GetNewClosure()
     $holderArgs=@('--qa-authority-probe','--qa-probe-mode','Hold','--qa-context',('"'+$contextA+'"'),'--qa-ready',('"'+$ready+'"'),'--qa-release',('"'+$release+'"'),'--qa-receipt',('"'+$holderReceipt+'"'),'--data-dir',('"'+[IO.Path]::GetDirectoryName($prepared.databaseA)+'"'))
     $holderBudget=Get-HistoryRemainingMilliseconds 'process-probes' -InFlightStarted $probesStarted -InFlightReportBase $reportBefore
