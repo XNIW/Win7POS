@@ -813,6 +813,10 @@ namespace Win7POS.Wpf.Localization
             new TranslationEntry("refund.zero", "Zero", "Cero", "Azzera", "清零"),
 
             new TranslationEntry("settings.shopTitle", "Official shop data", "Datos oficiales del local", "Dati negozio ufficiali", "官方店铺数据"),
+            new TranslationEntry("printer.searchingQueues", "Looking for printers…", "Buscando impresoras…", "Ricerca stampanti…", "正在查找打印机…"),
+            new TranslationEntry("printer.emptyQueues", "No printers found", "No se encontraron impresoras", "Nessuna stampante trovata", "未找到打印机"),
+            new TranslationEntry("printer.staleQueues", "List out of date · reload", "Lista desactualizada · recarga", "Elenco non aggiornato · ricarica", "列表已过期 · 请刷新"),
+            new TranslationEntry("printer.previewFailed", "Preview unavailable · reload", "Vista previa no disponible · recarga", "Anteprima non disponibile · ricarica", "无法预览 · 请刷新"),
             new TranslationEntry("settings.saving", "Saving…", "Guardando…", "Salvataggio…", "正在保存…"),
             new TranslationEntry("settings.saved", "Saved", "Guardado", "Salvato", "已保存"),
             new TranslationEntry("settings.saveFailed", "Not saved · select again to retry", "Sin guardar · vuelve a elegir", "Non salvato · scegli di nuovo", "未保存 · 请重新选择"),

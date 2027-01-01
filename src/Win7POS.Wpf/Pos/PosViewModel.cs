@@ -1508,7 +1508,11 @@ namespace Win7POS.Wpf.Pos
 
             try { _permissionService.Demand(PermissionCodes.SettingsPrinter, PosLocalization.T("printer.title")); }
             catch (InvalidOperationException ex) { SetStatus(ex.Message, PosNoticeSeverity.Error); RequestFocusBarcode(); return; }
-            var vm = new PrinterSettingsViewModel
+            var openingActor = _operatorSession?.CurrentUser?.Id;
+            int sessionChanged = 0;
+            bool SameSession() => !_disposed && Volatile.Read(ref sessionChanged) == 0 &&
+                _operatorSession?.CurrentUser?.Id == openingActor;
+            using var vm = new PrinterSettingsViewModel
             {
                 PrinterName = _printerSettings.PrinterName,
                 Copies = _printerSettings.Copies.ToString(),
@@ -1521,51 +1525,29 @@ namespace Win7POS.Wpf.Pos
                 CashDrawerMode = _printerSettings.CashDrawerMode,
                 CashDrawerPrinterName = _printerSettings.CashDrawerPrinterName,
                 CashDrawerOpenOnCashSale = _printerSettings.CashDrawerOpenOnCashSale,
-                ReceiptProfile = _printerSettings.ReceiptProfile,
-                TestReceiptPreview = await _service.BuildPrinterTestReceiptAsync(UseReceipt42).ConfigureAwait(true)
+                ReceiptProfile = _printerSettings.ReceiptProfile
             };
             vm.LoadScannerSettings(_printerSettings.Scanner);
             if (CashDrawerPresetPolicy.TryParse(_printerSettings.CashDrawerPreset, out var preset)) vm.DrawerPreset = preset;
-            Action profileChangedHandler = async () =>
+            void OnOperatorChanged()
             {
-                var selectedProfile = vm.ReceiptProfile;
-                vm.TestReceiptPreview = string.Empty;
-                try
-                {
-                    var preview = await _service.BuildPrinterTestReceiptAsync(ReceiptProfilePolicy.Columns(selectedProfile) == 42).ConfigureAwait(true);
-                    if (selectedProfile == vm.ReceiptProfile) vm.TestReceiptPreview = preview;
-                }
-                catch (Exception ex) { _logger.LogError(ex, "Hardware test preview failed"); }
-            };
-            vm.ReceiptProfileChanged += profileChangedHandler;
-            Func<Task> refreshPrintersHandler = null;
+                Interlocked.Exchange(ref sessionChanged, 1);
+                _settingsDispatcher.BeginInvoke(new Action(vm.RefreshAvailability));
+            }
+            vm.ConfigureLoading(wide => Task.Run(() => _service.BuildPrinterTestReceiptAsync(wide)), SameSession);
+            Func<Task> refreshPrintersHandler = () => vm.LoadInventoryAsync(_service.GetPrinterInventoryAsync);
             Func<Task> testPrintHandler = null;
             Func<string, string, Task> testCashDrawerHandler = null;
 
             try
             {
-                vm.ReplaceInstalledPrinters(await _service.GetInstalledPrintersAsync().ConfigureAwait(true));
-                refreshPrintersHandler = async () =>
-                {
-                    try
-                    {
-                        var inventory = await _service.GetInstalledPrintersAsync().ConfigureAwait(true);
-                        vm.ReplaceInstalledPrinters(inventory);
-                        var fresh = inventory.Count > 0 && inventory.All(x => x.IsInventoryFresh);
-                        SetStatus(PosLocalization.T(fresh ? "printer.printersReloaded" : "hardware.warningQueue"),
-                            fresh ? PosNoticeSeverity.Success : PosNoticeSeverity.Warning);
-                    }
-                    catch (Exception ex)
-                    {
-                        SetStatus(PosLocalization.Current.Format("printer.discoveryError", ex.Message), PosNoticeSeverity.Error);
-                        _logger.LogError(ex, "POS VM printer discovery failed");
-                    }
-                };
+                if (_operatorSession != null) _operatorSession.SessionChanged += OnOperatorChanged;
                 testPrintHandler = async () =>
                 {
                     var version = vm.SelectionVersion;
                     try
                     {
+                        if (!vm.IsCurrent) return;
                         var demandPermission = CreateBoundHardwarePermissionDemand();
                         demandPermission();
                         var testSettings = ToPrinterSettings(vm);
@@ -1577,7 +1559,7 @@ namespace Win7POS.Wpf.Pos
                             testSettings, vm.TestReceiptPreview, use42, () =>
                             {
                                 demandPermission();
-                                if (version != vm.SelectionVersion)
+                                if (!vm.IsCurrent || version != vm.SelectionVersion)
                                     throw new InvalidOperationException(PosLocalization.T("hardware.warningQueue"));
                             }).ConfigureAwait(true);
                         vm.RecordTestResult(version, PosLocalization.F("printer.queued", testSettings.PrinterName));
@@ -1590,16 +1572,25 @@ namespace Win7POS.Wpf.Pos
                 };
                 testCashDrawerHandler = async (name, cmd) =>
                 {
+                    var version = vm.SelectionVersion;
+                    if (!vm.IsCurrent) return;
                     try
                     {
                         var demandPermission = CreateBoundHardwarePermissionDemand();
                         demandPermission();
-                        await _service.TestCashDrawerAsync(name, cmd, demandPermission).ConfigureAwait(true);
+                        await _service.TestCashDrawerAsync(name, cmd, () =>
+                        {
+                            demandPermission();
+                            if (!vm.IsCurrent || version != vm.SelectionVersion)
+                                throw new InvalidOperationException(PosLocalization.T("hardware.warningQueue"));
+                        }).ConfigureAwait(true);
+                        if (!vm.IsCurrent || version != vm.SelectionVersion) return;
                         vm.RecordDrawerCommandSent(true);
                         SetStatus(PosLocalization.Current.Text("printer.commandSent"), PosNoticeSeverity.Success);
                     }
                     catch (Exception ex)
                     {
+                        if (!vm.IsCurrent || version != vm.SelectionVersion) return;
                         vm.RecordDrawerCommandSent(false);
                         SetStatus(PosLocalization.Current.Format("printer.testError", ex.Message), PosNoticeSeverity.Error);
                         ModernMessageDialog.Show(DialogOwnerHelper.GetSafeOwner(), PosLocalization.Current.Text("printer.testDrawer"), ex.Message);
@@ -1615,8 +1606,9 @@ namespace Win7POS.Wpf.Pos
                     Owner = DialogOwnerHelper.GetSafeOwner()
                 };
                 WindowSizingHelper.CapMaxHeightToOwner(dlg);
+                dlg.ContentRendered += vm.OnFirstRender;
                 var ok = dlg.ShowDialog() == true;
-                if (!ok)
+                if (!ok || !SameSession())
                 {
                     SetStatus(PosLocalization.Current.Text("printer.settingsCancelled"), PosNoticeSeverity.Info);
                     RequestFocusBarcode();
@@ -1632,7 +1624,7 @@ namespace Win7POS.Wpf.Pos
                     await _service.SetPrinterSettingsAsync(pendingSettings,
                         () =>
                         {
-                            if (_operatorSession?.CurrentUser?.Id != savingActorId)
+                            if (!SameSession() || _operatorSession?.CurrentUser?.Id != savingActorId)
                                 throw new InvalidOperationException(PosLocalization.T("common.userPermissionDenied"));
                             _permissionService.Demand(PermissionCodes.SettingsPrinter, PosLocalization.T("printer.title"));
                         }, savingActor).ConfigureAwait(true);
@@ -1660,8 +1652,7 @@ namespace Win7POS.Wpf.Pos
                     vm.TestPrintRequested -= testPrintHandler;
                 if (testCashDrawerHandler != null)
                     vm.TestCashDrawerRequested -= testCashDrawerHandler;
-                vm.Dispose();
-                vm.ReceiptProfileChanged -= profileChangedHandler;
+                if (_operatorSession != null) _operatorSession.SessionChanged -= OnOperatorChanged;
             }
         }
 

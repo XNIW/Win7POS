@@ -35,6 +35,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 using (var dialogVm = new PrinterSettingsViewModel())
                 {
                     await VerifyQueueFeedbackAsync(dialogVm);
+                    await VerifyPrinterLoadingAsync();
                     dialogVm.LoadScannerSettings(model.Scanner);
                     long productsBefore, salesBefore;
                     using (var conn = factory.Open()) { productsBefore = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM products"); salesBefore = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM sales"); }
@@ -97,6 +98,67 @@ namespace Win7POS.Wpf.UiSmokeHarness
             }
             finally { await repository.SaveAsync(prior, "qa_fixture", () => { }); }
         }
+        internal static async Task VerifyPrinterLoadingAsync()
+        {
+            var queue = new InstalledPrinterInfo { Name = "QA_A", IsAvailable = true,
+                IsInventoryFresh = true, OutputKind = PrinterOutputKind.Physical };
+            IReadOnlyList<InstalledPrinterInfo> list = new[] { queue };
+            var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var active = true;
+            using var vm = new PrinterSettingsViewModel { ReceiptEnabled = true, PrinterName = queue.Name };
+            vm.ConfigureLoading(async wide =>
+            {
+                if (wide) await waiting.Task;
+                return wide ? "42" : "32";
+            }, () => active);
+            vm.RefreshPrintersRequested += () => vm.LoadInventoryAsync(async () =>
+            {
+                await waiting.Task;
+                return (list, true);
+            });
+            vm.BeginLoading();
+            var firstPreview = vm.ActivePreview;
+            Require(!vm.ActiveRefreshOperation.IsCompleted && vm.CancelCommand.CanExecute(null) &&
+                !vm.ConfirmCommand.CanExecute(null) && !vm.CanTestPrint && !vm.CanTestCashDrawer,
+                "discovery blocked close or allowed an unverified operation");
+            vm.PrinterName = "QA_B";
+            vm.ReceiptProfile = ReceiptProfile.Thermal58mm32col;
+            await vm.ActivePreview;
+            waiting.SetResult(true);
+            await Task.WhenAll(firstPreview, vm.ActiveRefreshOperation);
+            Require(vm.TestReceiptPreview == "32" && vm.InstalledPrinters.Count == 0 &&
+                vm.PrinterName == "QA_B" && !vm.CanTestPrint, "old queue or profile published");
+            vm.RefreshPrintersCommand.Execute(null);
+            await vm.ActiveRefreshOperation;
+            Require(vm.PrinterName == "QA_B" && !vm.CanTestPrint, "discovery replaced missing selection");
+            vm.PrinterName = "QA_A";
+            await vm.ActivePreview;
+            Require(vm.CanTestPrint && vm.ConfirmCommand.CanExecute(null), "valid queue not usable");
+            queue.IsOffline = true;
+            Require(!vm.CanTestPrint && !vm.ConfirmCommand.CanExecute(null) &&
+                vm.SelectedPrinterSummary.Contains(PosLocalization.T("printer.offlineStatusLabel")), "offline not distinct");
+            queue.IsOffline = false;
+            vm.ReplaceInstalledPrinters(Array.Empty<InstalledPrinterInfo>());
+            Require(vm.SelectedPrinterSummary == PosLocalization.T("printer.emptyQueues"), "empty not distinct");
+            vm.ReplaceInstalledPrinters(list, false);
+            Require(!vm.CanTestPrint && vm.SelectedPrinterSummary == PosLocalization.T("printer.staleQueues"), "cache trusted");
+            var late = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = vm.LoadInventoryAsync(async () => { await late.Task; return (list, true); });
+            active = false;
+            late.SetResult(true);
+            await pending;
+            active = true;
+            Require(!vm.CanTestPrint, "late discovery changed operator context");
+            using var failed = new PrinterSettingsViewModel { PrinterName = queue.Name, ReceiptEnabled = true };
+            failed.ConfigureLoading(_ => Task.FromException<string>(new InvalidOperationException("synthetic")), () => true);
+            failed.BeginLoading();
+            await failed.ActivePreview;
+            failed.ReplaceInstalledPrinters(list);
+            Require(!failed.CanTestPrint && failed.CancelCommand.CanExecute(null), "failed preview allowed test");
+            failed.Dispose();
+            Require(!failed.IsCurrent && !failed.CanTestPrint, "disposed dialog still live");
+        }
+
         private static async Task VerifyQueueFeedbackAsync(PrinterSettingsViewModel vm)
         {
             var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
