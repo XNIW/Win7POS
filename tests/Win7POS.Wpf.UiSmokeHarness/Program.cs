@@ -3030,7 +3030,10 @@ WHERE id = @id;",
                 var confirm = FindVisualDescendants<Button>(view).Single(x => x.Command == vm.ConfirmCommand);
                 var colors = new HashSet<Color>();
                 var keypad = FindVisualDescendants<Button>(view.PaymentKeypad)
-                    .Where(b => b.Command == vm.AppendDigitCommand).ToArray();
+                    .Where(b => b.Command == vm.AppendDigitCommand || b.Command == vm.BackspaceCommand).ToArray();
+                var host = Window.GetWindow(view);
+                FunctionalCompletionSmoke.Require(keypad.Count(b => b.Command == vm.AppendDigitCommand) == 11 &&
+                    keypad.Count(b => b.Command == vm.BackspaceCommand) == 1, "payment keypad buttons");
                 var cash = vm.CashReceived;
                 var card = vm.CardAmount;
                 var size = new Size(view.Width, view.Height);
@@ -3041,14 +3044,21 @@ WHERE id = @id;",
                         view.Width = viewport.Width;
                         view.Height = viewport.Height;
                         view.UpdateLayout();
-                        FunctionalCompletionSmoke.Require(keypad.Length == 11 && keypad.All(b =>
+                        FunctionalCompletionSmoke.Require(view.ActualWidth == viewport.Width && view.ActualHeight == viewport.Height,
+                            "payment viewport not applied");
+                        foreach (var b in keypad)
                         {
                             var bounds = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));
                             var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+                            FunctionalCompletionSmoke.Require(bounds.Width >= 36 && bounds.Height >= 36 &&
+                                new Rect(view.RenderSize).Contains(bounds), "payment key clipped");
                             var hit = view.InputHitTest(center) as DependencyObject;
-                            return bounds.Width >= 36 && bounds.Height >= 36 && hit != null &&
-                                (hit == b || b.IsAncestorOf(hit));
-                        }), "payment keypad hit area after resize");
+                            FunctionalCompletionSmoke.Require(hit != null && (hit == b || b.IsAncestorOf(hit)),
+                                "payment keypad hit area after resize");
+                            var throughHost = host.InputHitTest(view.TranslatePoint(center, host)) as DependencyObject;
+                            FunctionalCompletionSmoke.Require(throughHost != null && (throughHost == b || b.IsAncestorOf(throughHost)),
+                                "payment keypad hit area in host");
+                        }
                     }
                     void Check(string paid, string byCard)
                     {
@@ -3078,8 +3088,11 @@ WHERE id = @id;",
             {
                 var surface = RequireOverlayCard(hub);
                 var buttons = FindVisualDescendants<Button>(hub.Cards).Where(b => b.IsVisible).ToArray();
-                var expected = recovery ? 4 : 9;
-                FunctionalCompletionSmoke.Require(buttons.Length == expected && buttons.All(b =>
+                var expected = recovery
+                    ? new[] { "OnlineAccessButton", "LanguageButton", "DatabaseMaintenanceButton", "SyncCenterButton", "AboutButton" }
+                    : new[] { "ShopDataButton", "PrinterSettingsButton", "CustomerDisplayButton", "LanguageButton",
+                        "CartViewButton", "DatabaseMaintenanceButton", "UsersRolesButton", "SyncCenterButton", "AboutButton" };
+                FunctionalCompletionSmoke.Require(buttons.Select(b => b.Name).SequenceEqual(expected) && buttons.All(b =>
                     !string.IsNullOrWhiteSpace(AutomationProperties.GetName(b)) && b.ActualHeight >= 44),
                     "settings actions or localized names missing");
                 FunctionalCompletionSmoke.Require(hub.CloseButton.IsCancel && IsRenderedWithin(hub.CloseButton, surface) &&
@@ -4115,6 +4128,17 @@ WHERE id = @id;",
                 if (element is Control control)
                     control.Background = Brushes.White;
 
+                // A smaller runner work area can clip the rightmost keys when the
+                // payment view grows back. Fit the full QA viewport in the host,
+                // retaining exact DIP sizes and checking input through both trees.
+                FrameworkElement hosted = element;
+                if (element is PaymentView)
+                {
+                    var surface = new Grid { Width = viewport.Width, Height = viewport.Height };
+                    surface.Children.Add(element);
+                    hosted = new Viewbox { Child = surface, StretchDirection = StretchDirection.DownOnly };
+                }
+
                 var host = new Window
                 {
                     Owner = this,
@@ -4123,7 +4147,7 @@ WHERE id = @id;",
                     ShowInTaskbar = false,
                     Width = viewport.Width,
                     Height = viewport.Height,
-                    Content = element
+                    Content = hosted
                 };
                 var rendered = new TaskCompletionSource<bool>();
                 EventHandler renderedHandler = null;
