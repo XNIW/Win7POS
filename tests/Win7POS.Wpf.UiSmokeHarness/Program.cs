@@ -2885,11 +2885,13 @@ WHERE id = @id;",
                         paymentView,
                         new Size(1280, 720),
                         Path.Combine(outputDirectory, "payment-receipt-preview.png"),
-                        rendered => VerifyInitialFocusContract(
-                            rendered,
-                            ((PaymentView)rendered).FindName("CashBox") as FrameworkElement,
-                            "Payment.CashAmount",
-                            "payment cash input")).ConfigureAwait(true);
+                        rendered =>
+                        {
+                            VerifyInitialFocusContract(rendered,
+                                ((PaymentView)rendered).FindName("CashBox") as FrameworkElement,
+                                "Payment.CashAmount", "payment cash input");
+                            VerifyPaymentSurface((PaymentView)rendered, paymentViewModel);
+                        }).ConfigureAwait(true);
                 }
 
                 var printerViewModel = new PrinterSettingsViewModel
@@ -3021,6 +3023,157 @@ WHERE id = @id;",
                 }
             }
 
+            private static void VerifyPaymentSurface(PaymentView view, PaymentViewModel vm)
+            {
+                var status = FindVisualDescendants<TextBlock>(view).Single(x =>
+                    AutomationProperties.GetAutomationId(x) == "Payment.BalanceStatus");
+                var confirm = FindVisualDescendants<Button>(view).Single(x => x.Command == vm.ConfirmCommand);
+                var colors = new HashSet<Color>();
+                var keypad = FindVisualDescendants<Button>(view.PaymentKeypad)
+                    .Where(b => b.Command == vm.AppendDigitCommand).ToArray();
+                var cash = vm.CashReceived;
+                var card = vm.CardAmount;
+                var size = new Size(view.Width, view.Height);
+                try
+                {
+                    foreach (var viewport in new[] { new Size(1024, 660), size })
+                    {
+                        view.Width = viewport.Width;
+                        view.Height = viewport.Height;
+                        view.UpdateLayout();
+                        FunctionalCompletionSmoke.Require(keypad.Length == 11 && keypad.All(b =>
+                        {
+                            var bounds = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));
+                            var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+                            var hit = view.InputHitTest(center) as DependencyObject;
+                            return bounds.Width >= 36 && bounds.Height >= 36 && hit != null &&
+                                (hit == b || b.IsAncestorOf(hit));
+                        }), "payment keypad hit area after resize");
+                    }
+                    void Check(string paid, string byCard)
+                    {
+                        vm.CashReceived = paid;
+                        vm.CardAmount = byCard;
+                        view.UpdateLayout();
+                        FunctionalCompletionSmoke.Require(status.Text == vm.RestoOrMissingDisplay &&
+                            confirm.IsEnabled == vm.IsValid && IsRenderedWithin(status, view) &&
+                            colors.Add(((SolidColorBrush)status.Foreground).Color), "payment balance text, style or command");
+                    }
+                    Check("1500", "0");
+                    Check("1000", "15000");
+                    Check("7000", "7691");
+                    Check("15000", "0");
+                }
+                finally
+                {
+                    vm.CashReceived = cash;
+                    vm.CardAmount = card;
+                    view.Width = size.Width;
+                    view.Height = size.Height;
+                    view.UpdateLayout();
+                }
+            }
+
+            private static void VerifySettingsHub(SettingsHubDialog hub, bool recovery)
+            {
+                var surface = RequireOverlayCard(hub);
+                var buttons = FindVisualDescendants<Button>(hub.Cards).Where(b => b.IsVisible).ToArray();
+                var expected = recovery ? 4 : 9;
+                FunctionalCompletionSmoke.Require(buttons.Length == expected && buttons.All(b =>
+                    !string.IsNullOrWhiteSpace(AutomationProperties.GetName(b)) && b.ActualHeight >= 44),
+                    "settings actions or localized names missing");
+                FunctionalCompletionSmoke.Require(hub.CloseButton.IsCancel && IsRenderedWithin(hub.CloseButton, surface) &&
+                    hub.SettingsScroll.TranslatePoint(new Point(0, hub.SettingsScroll.ActualHeight), surface).Y <=
+                    hub.CloseButton.TranslatePoint(new Point(0, 0), surface).Y + 1, "settings footer clipped");
+                FunctionalCompletionSmoke.Require(hub.StoreSettingsGrid.Columns ==
+                    (recovery || hub.Cards.ActualWidth < 610 ? 1 : 2), "settings column count");
+                var first = buttons[0];
+                first.Focus();
+                first.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+                var next = Keyboard.FocusedElement as UIElement;
+                next?.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous));
+                FunctionalCompletionSmoke.Require(next != null && next != first && Keyboard.FocusedElement == first,
+                    "settings forward/back focus traversal");
+                if (hub.SettingsScroll.ScrollableHeight > 0)
+                {
+                    hub.SettingsScroll.ScrollToBottom();
+                    hub.UpdateLayout();
+                    FunctionalCompletionSmoke.Require(hub.SettingsScroll.VerticalOffset > 0 &&
+                        IsRenderedWithin(hub.CloseButton, surface), "settings body did not scroll independently");
+                    hub.SettingsScroll.ScrollToTop();
+                    hub.UpdateLayout();
+                }
+            }
+
+            // Measure the native content in DIP. No OS display setting or monitor is changed.
+            private static void VerifySettingsWorkAreas()
+            {
+                var saved = PosLocalization.Current.CurrentLanguage;
+                try
+                {
+                    foreach (var language in new[] { "it", "es", "en", "zh-CN" })
+                    {
+                        PosLocalization.Current.SetLanguage(language);
+                        var hub = new SettingsHubDialog(syncDisabled: true);
+                        try
+                        {
+                            var content = (FrameworkElement)hub.DialogContent;
+                            foreach (var pixels in new[] { 1024, 1366 })
+                            foreach (var scale in new[] { 1.0, 1.25, 2.0 })
+                            {
+                                var size = new Size(Math.Min(760, pixels / scale - 48) - 48,
+                                    Math.Min(620, 768 / scale - 88) - 48);
+                                content.Measure(size);
+                                content.Arrange(new Rect(size));
+                                content.UpdateLayout();
+                                FunctionalCompletionSmoke.Require(hub.SyncCenterButton.Visibility == Visibility.Collapsed &&
+                                    hub.CloseButton.ActualHeight > 0 && IsRenderedWithin(hub.CloseButton, content) &&
+                                    hub.SettingsScroll.ActualHeight > 0 && hub.SettingsScroll.ExtentWidth <= hub.SettingsScroll.ViewportWidth + 1 &&
+                                    hub.WorkstationSettingsGrid.Columns == (hub.Cards.ActualWidth < 610 ? 1 : 2),
+                                    "settings content outside simulated work area " + language + " " + pixels + " " + scale);
+                            }
+                        }
+                        finally { hub.Close(); }
+                    }
+                }
+                finally { PosLocalization.Current.SetLanguage(saved); }
+            }
+
+            private async Task VerifySuspendedPrinterAsync()
+            {
+                var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var vm = new PrinterSettingsViewModel { ReceiptEnabled = true, PrinterName = "QA_pending" };
+                vm.ConfigureLoading(async wide => { await pending.Task; return "late preview"; }, () => true);
+                vm.RefreshPrintersRequested += () => vm.LoadInventoryAsync(async () =>
+                {
+                    await pending.Task;
+                    return (new[] { new InstalledPrinterInfo { Name = "late" } }, true);
+                });
+                var timer = Stopwatch.StartNew();
+                var dialog = new PrinterSettingsDialog(vm) { Owner = this };
+                dialog.ContentRendered += vm.OnFirstRender;
+                bool interactive = false;
+                dialog.ContentRendered += (_, __) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    interactive = dialog.IsVisible && !pending.Task.IsCompleted && !vm.ActiveRefreshOperation.IsCompleted &&
+                        !vm.ActivePreview.IsCompleted && vm.CancelCommand.CanExecute(null) && !vm.ConfirmCommand.CanExecute(null);
+                    timer.Stop();
+                    if (interactive) vm.CancelCommand.Execute(null);
+                    else dialog.Close();
+                }));
+                try
+                {
+                    dialog.ShowDialog();
+                    FunctionalCompletionSmoke.Require(interactive && !dialog.IsVisible && !pending.Task.IsCompleted &&
+                        !vm.IsCurrent, "pending printer window not cancellable before response");
+                }
+                finally { pending.TrySetResult(true); }
+                await Task.WhenAll(vm.ActivePreview, vm.ActiveRefreshOperation);
+                FunctionalCompletionSmoke.Require(vm.TestReceiptPreview == "" && vm.InstalledPrinters.Count == 0 &&
+                    vm.PrinterName == "QA_pending", "printer result arrived after close");
+                Console.WriteLine("PRINTER_SIMULATED_INTERACTIVE_MS=" + timer.ElapsedMilliseconds);
+            }
+
             public async Task<string> CaptureSettingsAuditAsync(string outputDirectory)
             {
                 Directory.CreateDirectory(outputDirectory);
@@ -3032,14 +3185,19 @@ WHERE id = @id;",
 
                 await CaptureDialogAsync(
                     new SettingsHubDialog(),
-                    Path.Combine(outputDirectory, "settings-hub.png")).ConfigureAwait(true);
+                    Path.Combine(outputDirectory, "settings-hub.png"),
+                    verifyRendered: dialog => VerifySettingsHub((SettingsHubDialog)dialog, false)).ConfigureAwait(true);
                 var compactSettingsHub = new SettingsHubDialog { Width = 640, Height = 520 };
                 await CaptureDialogAsync(
                     compactSettingsHub,
-                    Path.Combine(outputDirectory, "settings-hub-compact.png")).ConfigureAwait(true);
+                    Path.Combine(outputDirectory, "settings-hub-compact.png"),
+                    verifyRendered: dialog => VerifySettingsHub((SettingsHubDialog)dialog, false)).ConfigureAwait(true);
                 await CaptureDialogAsync(
                     new SettingsHubDialog(recoveryMode: true),
-                    Path.Combine(outputDirectory, "settings-hub-recovery.png")).ConfigureAwait(true);
+                    Path.Combine(outputDirectory, "settings-hub-recovery.png"),
+                    verifyRendered: dialog => VerifySettingsHub((SettingsHubDialog)dialog, true)).ConfigureAwait(true);
+                VerifySettingsWorkAreas();
+                await VerifySuspendedPrinterAsync();
                 await CaptureDialogAsync(
                     CreateCustomerDisplaySettingsDialog(),
                     Path.Combine(outputDirectory, "customer-display-settings.png")).ConfigureAwait(true);
@@ -3320,6 +3478,7 @@ WHERE id = @id;",
                     "refund-full-void.png",
                     "daily-close-receipt-preview.png",
                     "settings-hub.png",
+                    "settings-hub-compact.png",
                     "sync-center.png",
                     "database-maintenance.png",
                     "printer-settings-preview.png",
@@ -3537,6 +3696,14 @@ WHERE id = @id;",
                     if (element == null || !IsRenderedWithin(element, view))
                         throw new InvalidOperationException("POS element clipped: " + name);
                 }
+
+                var footer = (FrameworkElement)view.FindName("PosCheckoutFooter");
+                var total = (FrameworkElement)view.FindName("FooterTotalPanel");
+                var pay = (Button)view.FindName("FooterPayButton");
+                FunctionalCompletionSmoke.Require(IsRenderedWithin(total, footer) && IsRenderedWithin(pay, footer) &&
+                    Math.Abs(total.TranslatePoint(new Point(0, total.ActualHeight / 2), footer).Y -
+                        pay.TranslatePoint(new Point(0, pay.ActualHeight / 2), footer).Y) <= 2 &&
+                    pay.ActualHeight >= 48, "checkout total and pay row");
 
                 var emptyState = FindVisualDescendants<FrameworkElement>(view)
                     .FirstOrDefault(element => string.Equals(
@@ -3923,6 +4090,13 @@ WHERE id = @id;",
                         await Task.Delay(idleDelayMs).ConfigureAwait(true);
                     verifyRendered?.Invoke(dialog);
                     SaveVisual(dialog.Content as FrameworkElement, outputPath);
+                    if (dialog is SettingsHubDialog hub)
+                    {
+                        var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(hub),
+                            Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                        hub.RaiseEvent(escape);
+                        FunctionalCompletionSmoke.Require(escape.Handled && !hub.IsVisible, "settings Escape did not close");
+                    }
                 }
                 finally
                 {

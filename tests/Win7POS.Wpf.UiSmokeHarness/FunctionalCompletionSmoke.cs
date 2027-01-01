@@ -109,6 +109,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
             {
                 VerifyPaymentAmounts();
                 await VerifyPreferencesAsync(options);
+                await VerifyCloseDuringPreferenceWriteAsync(options);
                 var service = new PosWorkflowService();
                 await service.SetPrinterSettingsAsync(new PosPrinterSettings { PrinterName = "before", Copies = 1, CashDrawerMode = "disabled" }, () => { }, "qa_fixture");
                 var factory = new SqliteConnectionFactory(options);
@@ -238,6 +239,56 @@ WHEN NEW.key = 'printer.copies' BEGIN SELECT RAISE(ABORT, 'injected settings fai
                 await Task.CompletedTask;
             });
             return (results.Count == 0 || results.Any(x => x.StartsWith("FAIL")) ? "FAIL" : "PASS") + Environment.NewLine + string.Join(Environment.NewLine, results);
+        }
+
+        private static async Task VerifyCloseDuringPreferenceWriteAsync(PosDbOptions options)
+        {
+            var service = new PosWorkflowService();
+            var factory = new SqliteConnectionFactory(options);
+            var prior = await service.GetCartViewModeAsync();
+            using var vm = new PosViewModel(service);
+            var language = new PreferenceFeedback();
+            var cart = new PreferenceFeedback();
+            var hub = new SettingsHubDialog { Owner = DialogOwnerHelper.GetSafeOwner() };
+            hub.ObservePreferences(vm, language, cart);
+            try
+            {
+                hub.Show();
+                await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                var version = cart.Begin();
+                Task<bool> save;
+                using (var db = factory.Open())
+                {
+                    db.Execute("BEGIN IMMEDIATE");
+                    try
+                    {
+                        save = vm.SetCartViewModeAsync(CartViewMode.Grid);
+                        Require(!save.IsCompleted && hub.CartViewDetail.Text.Contains(PosLocalization.T("settings.saving")),
+                            "pending preference not visible in hub");
+                        hub.Close();
+                    }
+                    finally { db.Execute("ROLLBACK"); }
+                }
+                cart.Complete(version, await save);
+                var reopened = new SettingsHubDialog();
+                try
+                {
+                    reopened.ObservePreferences(vm, language, cart);
+                    Require(!hub.IsVisible && reopened.CartViewDetail.Text.Contains(PosLocalization.T("settings.cartView.grid")) &&
+                        reopened.CartViewDetail.Text.Contains(PosLocalization.T("settings.saved")) &&
+                        await new PosWorkflowService().GetCartViewModeAsync() == "grid",
+                        "closing hub cancelled or misreported committed preference");
+                }
+                finally { reopened.Close(); }
+            }
+            finally
+            {
+                if (hub.IsVisible) hub.Close();
+                hub.StopObserving();
+                using var db = factory.Open();
+                if (prior == null) db.Execute("DELETE FROM app_settings WHERE key=@key", new { key = AppSettingKeys.PosCartViewMode });
+                else db.Execute("UPDATE app_settings SET value=@prior WHERE key=@key", new { key = AppSettingKeys.PosCartViewMode, prior });
+            }
         }
 
         internal static async Task VerifyPreferencesAsync(PosDbOptions options)

@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Input;
 using Win7POS.Wpf.Chrome;
 using Win7POS.Wpf.Localization;
 
@@ -192,6 +193,16 @@ namespace Win7POS.Wpf.Pos.Dialogs
             var selected = CartViewSettingsDialog.ShowDialog(this, _cartViewMode);
             if (!selected.HasValue) return;
             CartViewModeChangedRequested?.Invoke(this, selected.Value);
+        }
+
+        protected override void OnPreviewKeyDown(KeyEventArgs e)
+        {
+            base.OnPreviewKeyDown(e);
+            if (!e.Handled && e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Close();
+            }
         }
 
         private void OnCloseClick(object sender, RoutedEventArgs e)

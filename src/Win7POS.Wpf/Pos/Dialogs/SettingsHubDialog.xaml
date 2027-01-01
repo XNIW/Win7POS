@@ -27,7 +27,7 @@
             <TextBlock Text="{loc:Loc settings.hubIntro}" Style="{StaticResource MutedTextStyle}"/>
         </StackPanel>
 
-        <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" Focusable="False"
+        <ScrollViewer Grid.Row="1" x:Name="SettingsScroll" Focusable="False"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       CanContentScroll="False">
