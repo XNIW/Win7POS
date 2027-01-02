@@ -3894,6 +3894,20 @@ WHERE id = @id;",
                     .ConfigureAwait(true)).FirstOrDefault();
                 if (source == null)
                     throw new InvalidOperationException("Product editor fixture was not found.");
+                var newEditor = CreateProductEditDialog();
+                try
+                {
+                    var label = RequireNamed<TextBlock>(newEditor, "ImagePreviewLabel");
+                    label.DataContext = newEditor.DataContext;
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                    FunctionalCompletionSmoke.Require(label.Visibility == Visibility.Collapsed &&
+                        label.TextWrapping == TextWrapping.Wrap, "New product shows an orphan image label.");
+                }
+                finally
+                {
+                    newEditor.Close();
+                }
+
                 var editor = new ProductEditDialog(
                     await CreateArticleViewModelAsync(
                         ProductEditMode.Edit,
@@ -3956,6 +3970,14 @@ WHERE id = @id;",
                                 throw new InvalidOperationException(
                                     "Supplier wizard rendered the wrong step.");
                             }
+                            if (expectedStep == 1)
+                            {
+                                var columns = RequireNamed<DataGrid>(window, "ColumnMappingGrid").Columns;
+                                FunctionalCompletionSmoke.Require(columns.Count == 6 &&
+                                    columns[1].ActualWidth >= 150 && columns[2].ActualWidth >= 150 &&
+                                    columns[3].ActualWidth >= 100 && columns[5].ActualWidth >= 120,
+                                    "Supplier mapping hides the source, role, ignore option or sample.");
+                            }
                             VerifyAutomationElements(
                                 window,
                                 "SupplierImport.StepIndicator",
@@ -3963,6 +3985,25 @@ WHERE id = @id;",
                                 "SupplierImport.Cancel");
                         }).ConfigureAwait(true);
                 }
+
+                var ambiguousPath = Path.Combine(outputDirectory, "supplier-ambiguous.xlsx");
+                using (var workbook = new ClosedXML.Excel.XLWorkbook(fixturePath))
+                {
+                    workbook.Worksheet(1).Cell(1, 3).Value = "Precio anterior";
+                    workbook.SaveAs(ambiguousPath);
+                }
+                var ambiguous = await CreateSupplierDialogAtStepAsync(ambiguousPath, 1).ConfigureAwait(true);
+                await CaptureDialogAsync(ambiguous, Path.Combine(outputDirectory, "supplier-ignore.png"),
+                    verifyRendered: window =>
+                    {
+                        var vm = (SupplierExcelImportViewModel)window.DataContext;
+                        var grid = RequireNamed<DataGrid>(window, "ColumnMappingGrid");
+                        var ignore = FindVisualDescendants<CheckBox>(grid)
+                            .Single(box => box.Name == "IgnoreColumn" && box.IsVisible);
+                        FunctionalCompletionSmoke.Require(ignore.IsEnabled && ignore.IsChecked == false &&
+                            ignore.Command == vm.ToggleIgnoreCommand && ignore.CommandParameter == vm.Columns[2] &&
+                            !vm.NextCommand.CanExecute(null), "Ignore must be actionable before choosing a role.");
+                    }).ConfigureAwait(true);
             }
 
             private static async Task<SupplierExcelImportDialog>
@@ -4073,6 +4114,10 @@ WHERE id = @id;",
                                 "Refund.CashAmount",
                                 "Refund.Confirm",
                                 "Refund.Cancel");
+                            var lines = FindVisualDescendants<DataGrid>(window)
+                                .Single(grid => AutomationProperties.GetAutomationId(grid) == "Refund.Lines");
+                            FunctionalCompletionSmoke.Require(lines.Columns[1].ActualWidth >= 200,
+                                "Refund product names are clipped.");
                             VerifyInitialFocusContract(
                                 window,
                                 RequireNamed<TextBox>(window, "BarcodeScanBox"),

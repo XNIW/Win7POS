@@ -166,7 +166,7 @@
                 </DataGrid.CellStyle>
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="{loc:Loc pos.cart.barcode}" Binding="{Binding Barcode}" IsReadOnly="True" Width="110"/>
-                    <DataGridTextColumn Header="{loc:Loc refund.name}" Binding="{Binding Name}" IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="{loc:Loc refund.name}" Binding="{Binding Name}" IsReadOnly="True" Width="*" MinWidth="216"/>
                     <DataGridTextColumn Header="{loc:Loc refund.sold}" Binding="{Binding SoldQty}" IsReadOnly="True" Width="60"/>
                     <DataGridTextColumn Header="{loc:Loc refund.alreadyReturned}" Binding="{Binding RefundedQty}" IsReadOnly="True" Width="60"/>
                     <DataGridTextColumn Header="{loc:Loc refund.available}" Binding="{Binding RemainingQty}" IsReadOnly="True" Width="50"/>

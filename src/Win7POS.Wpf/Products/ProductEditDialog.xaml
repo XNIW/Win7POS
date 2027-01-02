@@ -142,10 +142,11 @@
                              Style="{StaticResource ModernTextBoxStyle}" MinHeight="32"/>
 
                     <!-- Product image operations remain independent from field Save. -->
-                    <TextBlock Grid.Row="10" Grid.Column="0" Margin="0,10,0,0"
+                    <TextBlock x:Name="ImagePreviewLabel" Grid.Row="10" Grid.Column="0" Margin="0,10,0,0"
+                               TextWrapping="Wrap"
                                VerticalAlignment="Center"
                                Text="{loc:Loc productImage.preview}"
-                               Visibility="{Binding ProductImagesPhaseAEnabled, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding CanManageImages, Converter={StaticResource BoolToVis}}"/>
                     <Grid Grid.Row="10" Grid.Column="1"
                           Margin="8,10,0,0"
                           Visibility="{Binding CanManageImages, Converter={StaticResource BoolToVis}}">
