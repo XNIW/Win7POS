@@ -319,7 +319,12 @@ namespace Win7POS.Wpf.UiSmokeHarness
 
             Environment.SetEnvironmentVariable("WIN7POS_DATA_DIR", dataDir);
             Environment.SetEnvironmentVariable("WIN7POS_SAFE_START", "1");
-            if (PosDatabaseAuthorityQaProbe.TryRun(args, PosDbOptions.Default(), "harness", out var authorityProbeExit))
+            // Default also creates logs, exports and backups. For the offline seed the final
+            // empty-directory check must still reject those entries if supplied by the caller.
+            var authorityOptions = HasArg(args, "--offline-sales-sandbox")
+                ? PosDbOptions.ForPath(AppPaths.DbPath)
+                : PosDbOptions.Default();
+            if (PosDatabaseAuthorityQaProbe.TryRun(args, authorityOptions, "harness", out var authorityProbeExit))
             { Environment.ExitCode = authorityProbeExit; return; }
             if (historicalGuidedApplication || HasArg(args, "--authenticated-shell-ux-smoke") || HasArg(args, "--operator-dialog-geometry-smoke") || HasArg(args, "--historical-sales-import-foundation") || HasArg(args, "--historical-sales-import-crash-probe") ||
                 HasArg(args, "--historical-sales-import-crash-verify") || HasArg(args, "--historical-sales-import-smoke") || HasArg(args, "--historical-sales-import-load") || HasArg(args,"--historical-cloud-sync-probe"))
@@ -364,7 +369,6 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 Environment.ExitCode = historicalApplication.Run();
                 return;
             }
-            var authorityOptions = PosDbOptions.Default();
             using var databaseAuthority = File.Exists(authorityOptions.DbPath)
                 ? PosDatabaseAuthorityLease.AcquireOperational(authorityOptions)
                 : PosDatabaseAuthorityLease.AcquireSyntheticNew(authorityOptions);
