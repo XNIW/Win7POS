@@ -80,18 +80,36 @@ namespace Win7POS.Data
                         if (mode == "Attempt") { proof.Stage = "acquired_before_init"; Write(receipt, proof); exitCode = 0; return true; }
                         proof.Stage = "held"; Write(receipt, proof); Write(ready, proof);
                         var clock = Stopwatch.StartNew();
-                        while (!File.Exists(release))
+                        string signal;
+                        while (!TryReadRelease(release, out signal))
                         {
                             if (clock.ElapsedMilliseconds >= 115000) { proof.Stage = "hold_timeout"; Write(receipt, proof); return true; }
                             Thread.Sleep(20);
                         }
-                        PosDatabasePathIdentity.RejectReparseComponents(release);
-                        if (!string.Equals(File.ReadAllText(release), context.RunNonce, StringComparison.Ordinal)) return true;
+                        if (!string.Equals(signal, context.RunNonce, StringComparison.Ordinal)) return true;
                         proof.Stage = "released"; Write(receipt, proof); exitCode = 0; return true;
                     }
                 }
             }
             catch { return true; } // No exception/cell/path is printed by a QA bootstrap fallback.
+        }
+
+        internal static bool TryReadRelease(string path, out string signal)
+        {
+            signal = null;
+            if (!File.Exists(path)) return false;
+            PosDatabasePathIdentity.RejectReparseComponents(path);
+            try
+            {
+                signal = File.ReadAllText(path);
+                return true;
+            }
+            catch (IOException error) when (PosDatabaseAuthorityLease.IsLockContention(error))
+            {
+                // Publication can be visible just before the writer releases its handle.
+                // Keep the original poll interval and deadline. Never retry a bad nonce.
+                return false;
+            }
         }
 
         public static string DatabaseIdentityHash(string db)

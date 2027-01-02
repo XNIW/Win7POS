@@ -36,6 +36,23 @@ namespace Win7POS.Wpf.Pos.Dialogs
         private bool _cashDrawerOpenOnCashSale = true;
         private bool _isTestOperationInProgress;
         private bool _isRefreshingPrinters;
+        private bool _replacingQueues;
+        private bool _fresh;
+        private bool _inventoryRead;
+        private bool _previewFailed;
+        private bool _started;
+        private int _previewVersion;
+        private Func<bool, Task<string>> _buildPreview;
+        private Func<bool> _isCurrent = () => true;
+        internal Task ActivePreview { get; private set; } = Task.CompletedTask;
+        internal bool IsCurrent => !_disposed && _isCurrent();
+        private bool InventoryReady => IsCurrent && !_isRefreshingPrinters && _fresh;
+        private bool QueueRequired => ReceiptEnabled || CashDrawerEnabled;
+        private bool CanSave => IsCurrent && IsValid && !IsTestOperationInProgress &&
+            (!QueueRequired || (InventoryReady &&
+                (!ReceiptEnabled || IsUsableQueue(ResolveReceiptPrinter(), AllowVirtualPrinters, AutoPrint)) &&
+                (!CashDrawerEnabled || IsUsableQueue(ResolveCashDrawerPrinter(), false, true))));
+
         private int _selectionVersion;
         private string _testResult;
         internal int SelectionVersion => System.Threading.Volatile.Read(ref _selectionVersion);
@@ -85,13 +102,21 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 _receiptProfile = value;
                 InvalidateQueueFeedback();
                 OnPropertyChanged();
-                ReceiptProfileChanged?.Invoke();
+                RequestPreview();
             }
         }
         public CashDrawerPreset DrawerPreset
         {
             get => _drawerPreset;
-            set { _drawerPreset = value; if (value != CashDrawerPreset.Custom) CashDrawerCommand = CashDrawerPresetPolicy.Command(value, null); OnPropertyChanged(); OnPropertyChanged(nameof(IsCustomDrawerPreset)); }
+            set
+            {
+                if (_drawerPreset != value) InvalidateDrawerTest();
+                _drawerPreset = value;
+                if (value != CashDrawerPreset.Custom)
+                    CashDrawerCommand = CashDrawerPresetPolicy.Command(value, null);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsCustomDrawerPreset));
+            }
         }
         public bool IsCustomDrawerPreset => DrawerPreset == CashDrawerPreset.Custom;
         public ScannerTerminator ScannerTerminator { get => _scannerTerminator; set { _scannerTerminator = value; ScannerSettingsChanged(); } }
@@ -116,6 +141,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get
             {
                 if (!ReceiptEnabled) return PosLocalization.T("hardware.disabled");
+                if (!InventoryReady) return PosLocalization.T("hardware.unknownNeedsTest");
                 var queue = ResolveReceiptPrinter();
                 if (queue == null) return PosLocalization.T("hardware.warningQueue");
                 if (!queue.IsInventoryFresh || queue.OutputKind == PrinterOutputKind.Unknown) return PosLocalization.T("hardware.unknownNeedsTest");
@@ -128,7 +154,63 @@ namespace Win7POS.Wpf.Pos.Dialogs
         public ICommand QueueDiagnosticsCommand { get; }
         public ICommand ConfirmDrawerTestCommand { get; }
         public event Action FocusScannerTestRequested;
-        public event Action ReceiptProfileChanged;
+        internal void ConfigureLoading(Func<bool, Task<string>> buildPreview, Func<bool> isCurrent)
+        {
+            _buildPreview = buildPreview;
+            _isCurrent = isCurrent;
+        }
+
+        internal void OnFirstRender(object sender, EventArgs e)
+        {
+            ((PrinterSettingsDialog)sender).ContentRendered -= OnFirstRender;
+            BeginLoading();
+        }
+
+        internal void BeginLoading()
+        {
+            if (_started || !IsCurrent) return;
+            _started = true;
+            RequestPreview();
+            StartPrinterRefresh();
+        }
+
+        private void RequestPreview()
+        {
+            if (!_started || _buildPreview == null || !IsCurrent || _replacingQueues) return;
+            ActivePreview = LoadPreviewAsync(++_previewVersion);
+        }
+
+        private async Task LoadPreviewAsync(int version)
+        {
+            _previewFailed = false;
+            TestReceiptPreview = string.Empty;
+            RefreshAvailability();
+            try
+            {
+                var preview = await _buildPreview(ReceiptProfilePolicy.Columns(ReceiptProfile) == 42).ConfigureAwait(true);
+                if (version != _previewVersion || !IsCurrent) return;
+                TestReceiptPreview = preview;
+            }
+            catch (Exception ex)
+            {
+                if (version != _previewVersion || !IsCurrent) return;
+                _previewFailed = true;
+                _logger.LogError(ex, "Hardware test preview failed");
+            }
+            RefreshAvailability();
+        }
+
+        internal async Task LoadInventoryAsync(Func<Task<(IReadOnlyList<InstalledPrinterInfo> Queues, bool Fresh)>> discover)
+        {
+            if (!IsCurrent) return;
+            _fresh = false;
+            _inventoryRead = true;
+            InvalidateQueueFeedback();
+            int version = SelectionVersion;
+            var result = await discover().ConfigureAwait(true);
+            if (!IsCurrent || version != SelectionVersion) return;
+            ReplaceInstalledPrinters(result.Queues, result.Fresh);
+        }
 
         public void LoadScannerSettings(ScannerInputSettings value)
         {
@@ -157,6 +239,15 @@ namespace Win7POS.Wpf.Pos.Dialogs
             _drawerCommandSent = sent; _drawerPassedAt = null; _drawerTestFailed = !sent;
             OnPropertyChanged(nameof(DrawerHealth)); (ConfirmDrawerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
+        private void InvalidateDrawerTest()
+        {
+            InvalidateQueueFeedback();
+            _drawerPassedAt = null;
+            _drawerCommandSent = _drawerTestFailed = false;
+            OnPropertyChanged(nameof(DrawerHealth));
+            (ConfirmDrawerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
+
         private void InvalidateQueueFeedback()
         {
             System.Threading.Interlocked.Increment(ref _selectionVersion);
@@ -168,14 +259,14 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         internal void RecordTestResult(int version, string message)
         {
-            if (_disposed || version != SelectionVersion) return;
+            if (!IsCurrent || version != SelectionVersion) return;
             _testResult = message;
             OnPropertyChanged(nameof(TestPrintStatusMessage));
         }
 
         internal async Task ReadQueueDiagnosticsAsync()
         {
-            if (_disposed || _diagnosticInProgress) return;
+            if (!IsCurrent || _isRefreshingPrinters || _diagnosticInProgress) return;
             var version = SelectionVersion;
             var name = SelectedQueueName.Trim();
             _diagnosticInProgress = true;
@@ -185,7 +276,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             try
             {
                 var result = await ReadQueueAsync(name).ConfigureAwait(true);
-                if (_disposed || version != SelectionVersion) return;
+                if (!IsCurrent || version != SelectionVersion) return;
                 var queue = result.Value;
                 _diagnosticDetails = result.Completed && queue?.Available == true &&
                     string.Equals(queue.QueueName, name, StringComparison.OrdinalIgnoreCase)
@@ -206,6 +297,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             set
             {
                 var next = value ?? string.Empty;
+                if (_replacingQueues || (value == null && _buildPreview != null)) return;
                 if (string.IsNullOrWhiteSpace(CashDrawerPrinterName) &&
                     !string.Equals(_printerName.Trim(), next.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
@@ -213,8 +305,10 @@ namespace Win7POS.Wpf.Pos.Dialogs
                     OnPropertyChanged(nameof(DrawerHealth));
                     (ConfirmDrawerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
                 }
-                if (_printerName != next) InvalidateQueueFeedback();
+                var changed = _printerName != next;
+                if (changed) InvalidateQueueFeedback();
                 _printerName = next;
+                if (changed) RequestPreview();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(SelectedPrinterSummary));
                 OnPropertyChanged(nameof(PrinterHealth));
@@ -314,10 +408,10 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cashDrawerCommand;
             set
             {
+                if (_cashDrawerCommand == (value ?? string.Empty)) return;
                 _cashDrawerCommand = value ?? string.Empty;
-                _drawerPassedAt = null; _drawerCommandSent = false; _drawerTestFailed = false;
+                InvalidateDrawerTest();
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(DrawerHealth));
                 OnPropertyChanged(nameof(IsCashDrawerCommandValid));
                 OnPropertyChanged(nameof(IsValid));
                 OnPropertyChanged(nameof(CanTestCashDrawer));
@@ -345,13 +439,15 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cashDrawerMode;
             set
             {
-                _cashDrawerMode = string.Equals(value, PrinterKickMode, StringComparison.OrdinalIgnoreCase)
+                var next = string.Equals(value, PrinterKickMode, StringComparison.OrdinalIgnoreCase)
                     ? PrinterKickMode
                     : DisabledMode;
-                _cashDrawerEnabled = string.Equals(_cashDrawerMode, PrinterKickMode, StringComparison.OrdinalIgnoreCase);
+                bool changed = next != _cashDrawerMode;
+                _cashDrawerMode = next;
+                _cashDrawerEnabled = next == PrinterKickMode;
+                if (changed) InvalidateDrawerTest();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CashDrawerEnabled));
-                _drawerPassedAt = null; _drawerCommandSent = false; _drawerTestFailed = false; OnPropertyChanged(nameof(DrawerHealth));
                 OnPropertyChanged(nameof(IsCashDrawerCommandValid));
                 OnPropertyChanged(nameof(IsValid));
                 OnPropertyChanged(nameof(CanTestCashDrawer));
@@ -365,6 +461,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cashDrawerPrinterName;
             set
             {
+                if (_replacingQueues || (value == null && _buildPreview != null)) return;
+                if (_cashDrawerPrinterName != (value ?? string.Empty)) InvalidateQueueFeedback();
                 _cashDrawerPrinterName = value ?? string.Empty;
                 _drawerPassedAt = null; _drawerCommandSent = false; _drawerTestFailed = false;
                 OnPropertyChanged();
@@ -385,7 +483,12 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             get
             {
+                if (!IsCurrent) return PosLocalization.T("common.userPermissionDenied");
+                if (_isRefreshingPrinters) return PosLocalization.T("printer.searchingQueues");
+                if (_inventoryRead && !_fresh) return PosLocalization.T("printer.staleQueues");
+                if (_inventoryRead && InstalledPrinters.Count == 0) return PosLocalization.T("printer.emptyQueues");
                 var info = ResolveReceiptPrinter();
+                if (info?.IsOffline == true) return info.Name + " · " + PosLocalization.T("printer.offlineStatusLabel");
                 if (info == null)
                     return PosLocalization.T("printer.noPosPrinterConfigured");
                 return info.StatusText + (!info.IsPhysical ? " - " + PosLocalization.T("printer.virtualNotRecommended") : string.Empty);
@@ -405,15 +508,16 @@ namespace Win7POS.Wpf.Pos.Dialogs
         public Task ActiveRefreshOperation => _activeRefreshOperation;
 
         public bool CanTestPrint =>
-            !_disposed &&
+            InventoryReady &&
             !IsTestOperationInProgress &&
             ReceiptEnabled &&
+            (_buildPreview == null || !string.IsNullOrEmpty(TestReceiptPreview)) &&
             IsUsableQueue(
                 ResolveReceiptPrinter(),
                 allowVirtualPrinter: AllowVirtualPrinters,
                 requirePhysicalOutput: false);
         public bool CanTestCashDrawer =>
-            !_disposed &&
+            InventoryReady &&
             !IsTestOperationInProgress &&
             CashDrawerEnabled &&
             IsCashDrawerCommandValid &&
@@ -422,7 +526,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 allowVirtualPrinter: false,
                 requirePhysicalOutput: true);
 
-        public string TestPrintStatusMessage => _testResult ?? (CanTestPrint
+        public string TestPrintStatusMessage => _previewFailed ? PosLocalization.T("printer.previewFailed")
+            : _testResult ?? (CanTestPrint
             ? PosLocalization.T("printer.testPrintReady")
             : PosLocalization.T("printer.testPrintUnavailable"));
 
@@ -464,23 +569,24 @@ namespace Win7POS.Wpf.Pos.Dialogs
                 OnPropertyChanged(nameof(ScannerTestArmed)); OnPropertyChanged(nameof(ScannerNormalized)); OnPropertyChanged(nameof(ScannerTestDetails));
                 FocusScannerTestRequested?.Invoke();
             }, _ => !_disposed && ScannerInputPolicy.Validate(ScannerSettings).Count == 0);
-            QueueDiagnosticsCommand = new RelayCommand(_ => { _ = ReadQueueDiagnosticsAsync(); }, _ => !_disposed && !_diagnosticInProgress);
+            QueueDiagnosticsCommand = new RelayCommand(_ => { _ = ReadQueueDiagnosticsAsync(); }, _ => InventoryReady && !_diagnosticInProgress);
             ConfirmDrawerTestCommand = new RelayCommand(_ =>
             {
+                if (!IsCurrent || _isRefreshingPrinters || !_drawerCommandSent) return;
                 _drawerPassedAt = DateTimeOffset.Now; _drawerCommandSent = false; _drawerTestFailed = false; OnPropertyChanged(nameof(DrawerHealth));
                 (ConfirmDrawerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
-            }, _ => !_disposed && _drawerCommandSent);
+            }, _ => IsCurrent && !_isRefreshingPrinters && _drawerCommandSent);
             ConfirmCommand = new RelayCommand(
-                _ => RequestClose?.Invoke(true),
-                _ => IsValid && !IsTestOperationInProgress && !_isRefreshingPrinters);
+                _ => { if (CanSave) RequestClose?.Invoke(true); },
+                _ => CanSave);
             CancelCommand = new RelayCommand(
                 _ => RequestClose?.Invoke(false),
-                _ => !IsTestOperationInProgress && !_isRefreshingPrinters);
+                _ => !_disposed);
             TestCashDrawerCommand = new RelayCommand(_ => StartCashDrawerTest(), _ => CanTestCashDrawer);
             TestPrintCommand = new RelayCommand(_ => StartPrintTest(), _ => CanTestPrint);
             RefreshPrintersCommand = new RelayCommand(
                 _ => StartPrinterRefresh(),
-                _ => !_disposed && !_isRefreshingPrinters);
+                _ => IsCurrent && !_isRefreshingPrinters && !IsTestOperationInProgress);
             PosLocalization.Current.LanguageChanged += OnLanguageChanged;
         }
 
@@ -517,7 +623,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         private void StartPrinterRefresh()
         {
-            if (_disposed || _isRefreshingPrinters) return;
+            if (!IsCurrent || _isRefreshingPrinters || IsTestOperationInProgress) return;
+            if (_previewFailed) RequestPreview();
             _activeRefreshOperation = RunPrinterRefreshAsync();
         }
 
@@ -580,25 +687,31 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             if (_isRefreshingPrinters == value) return;
             _isRefreshingPrinters = value;
-            if (_disposed) return;
-            RaiseCanExecuteChanged();
+            RefreshAvailability();
         }
 
-        public void ReplaceInstalledPrinters(IEnumerable<InstalledPrinterInfo> printers)
+        public void ReplaceInstalledPrinters(IEnumerable<InstalledPrinterInfo> printers, bool fresh = true)
+        {
+            if (!IsCurrent) return;
+            InvalidateQueueFeedback();
+            _replacingQueues = true;
+            try
+            {
+                InstalledPrinters.Clear();
+                foreach (var printer in printers ?? Enumerable.Empty<InstalledPrinterInfo>())
+                    InstalledPrinters.Add(printer);
+                _inventoryRead = true;
+                _fresh = fresh && InstalledPrinters.All(x => x.IsInventoryFresh);
+            }
+            finally { _replacingQueues = false; }
+            OnPropertyChanged(nameof(PrinterName));
+            OnPropertyChanged(nameof(CashDrawerPrinterName));
+            RefreshAvailability();
+        }
+
+        internal void RefreshAvailability()
         {
             if (_disposed) return;
-            InvalidateQueueFeedback();
-            // Clearing a two-way ComboBox can write null back into either selection.
-            var receipt = PrinterName;
-            var drawer = CashDrawerPrinterName;
-            InstalledPrinters.Clear();
-            foreach (var printer in printers ?? Enumerable.Empty<InstalledPrinterInfo>())
-            {
-                InstalledPrinters.Add(printer);
-            }
-            PrinterName = receipt;
-            CashDrawerPrinterName = drawer;
-
             OnPropertyChanged(nameof(SelectedPrinterSummary));
             OnPropertyChanged(nameof(PrinterHealth));
             OnPropertyChanged(nameof(CanTestPrint));
@@ -669,7 +782,8 @@ namespace Win7POS.Wpf.Pos.Dialogs
             RefreshPrintersRequested = null;
             PropertyChanged = null;
             FocusScannerTestRequested = null;
-            ReceiptProfileChanged = null;
+            _buildPreview = null;
+            _isCurrent = () => false;
             _scannerNormalized = string.Empty;
         }
 
@@ -680,6 +794,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             (TestCashDrawerCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (TestPrintCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (RefreshPrintersCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            (ConfirmDrawerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (ArmScannerTestCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (QueueDiagnosticsCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }

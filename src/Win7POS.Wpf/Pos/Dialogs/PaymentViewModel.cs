@@ -14,6 +14,7 @@ using Win7POS.Wpf.Pos;
 
 namespace Win7POS.Wpf.Pos.Dialogs
 {
+    public enum PaymentBalance { Invalid, Missing, CardExcess, Exact, Change }
     public enum PaymentActiveField { Cash, Card }
 
     public sealed class PaymentViewModel : INotifyPropertyChanged, IDisposable
@@ -22,6 +23,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         private readonly PaymentReceiptDraft _draft;
         private readonly Func<string, string, Task> _printFiscalToThermal;
 
+        private bool _cashRejected, _cardRejected;
         private string _cashReceived = "";
         private string _cardAmount = "0";
         private PaymentActiveField _activeField = PaymentActiveField.Cash;
@@ -56,7 +58,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             _nextBoletaNumber = _minimumBoletaNumber;
             SetFiscalStatusKey("payment.pending");
 
-            ConfirmCommand = new RelayCommand(_ => RequestClose?.Invoke(true), _ => IsValid);
+            ConfirmCommand = new RelayCommand(_ => TryConfirm(), _ => IsValid);
             CancelCommand = new RelayCommand(_ => RequestClose?.Invoke(false), _ => true);
             SuspendCommand = new RelayCommand(_ => { WasSuspended = true; RequestClose?.Invoke(false); }, _ => true);
             AppendDigitCommand = new RelayCommand(AppendDigit, _ => true);
@@ -177,7 +179,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         [Obsolete("Use ReceiptPreviewText")]
         public string CartReceiptPreview => ReceiptPreviewText;
         public string TotalDueText => MoneyClp.Format(_totalDueMinor);
-        public string TotalPaidText => MoneyClp.Format(CashAmountMinor + CardAmountMinor);
+        public string TotalPaidText => HasInvalidAmount ? "—" : MoneyClp.Format((long)CashAmountMinor + CardAmountMinor);
 
         public PaymentActiveField ActiveField
         {
@@ -190,6 +192,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cashReceived;
             set
             {
+                _cashRejected = false;
                 _cashReceived = value ?? string.Empty;
                 OnPropertyChanged();
                 NotifyDerived();
@@ -201,6 +204,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
             get => _cardAmount;
             set
             {
+                _cardRejected = false;
                 _cardAmount = value ?? string.Empty;
                 OnPropertyChanged();
                 NotifyDerived();
@@ -208,16 +212,24 @@ namespace Win7POS.Wpf.Pos.Dialogs
         }
 
         public string ChangeDueText => MoneyClp.Format(ChangeDueMinor);
-        public string MissingAmountText => IsCardOverBalance
-            ? PosLocalization.Current.Text("payment.cardOverBalance")
-            : IsValid ? string.Empty : PosLocalization.Current.Format("payment.missing", MoneyClp.Format(MissingAmountMinor));
-        public string RestoOrMissingDisplay => IsValid
-            ? PosLocalization.Current.Format("payment.changeCashOnly", ChangeDueText)
-            : MissingAmountText;
+        private bool HasInvalidAmount => _cashRejected || _cardRejected || CashAmountMinor < 0 || CardAmountMinor < 0;
+        public PaymentBalance Balance => HasInvalidAmount ? PaymentBalance.Invalid
+            : IsCardOverBalance ? PaymentBalance.CardExcess
+            : MissingAmountMinor > 0 ? PaymentBalance.Missing
+            : ChangeDueMinor > 0 ? PaymentBalance.Change : PaymentBalance.Exact;
+
+        public string MissingAmountText => HasInvalidAmount ? PosLocalization.T("payment.invalidAmount")
+            : IsCardOverBalance ? PosLocalization.T("payment.cardOverBalance")
+            : IsValid ? string.Empty : PosLocalization.F("payment.missing", MoneyClp.Format(MissingAmountMinor));
+
+        public string RestoOrMissingDisplay => !HasInvalidAmount && IsCardOverBalance
+            ? PosLocalization.F("payment.cardExcess", MoneyClp.Format(CardAmountMinor - Math.Max(0, _totalDueMinor - CashAmountMinor)))
+            : !IsValid ? MissingAmountText
+            : ChangeDueMinor == 0 ? PosLocalization.T("payment.exactPaid")
+            : PosLocalization.F("payment.changeCashOnly", ChangeDueText);
 
         public bool IsCardOverBalance => CardAmountMinor > Math.Max(0, _totalDueMinor - CashAmountMinor);
-        public bool IsValid => CashAmountMinor >= 0 &&
-            CardAmountMinor >= 0 &&
+        public bool IsValid => !HasInvalidAmount &&
             !IsCardOverBalance &&
             (long)CashAmountMinor + (long)CardAmountMinor >= _totalDueMinor;
 
@@ -288,6 +300,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
         private void NotifyDerived()
         {
             OnPropertyChanged(nameof(ChangeDueText));
+            OnPropertyChanged(nameof(Balance));
             OnPropertyChanged(nameof(IsCardOverBalance));
             OnPropertyChanged(nameof(MissingAmountText));
             OnPropertyChanged(nameof(RestoOrMissingDisplay));
@@ -299,18 +312,30 @@ namespace Win7POS.Wpf.Pos.Dialogs
             RaiseCanExecuteChanged();
         }
 
+        // The fiscal preview has no tender fields. Track the mutable draft as well
+        // as the number so a changed receipt header cannot reuse a stale preview.
+        private (long Created, int Number, bool Wide, string Name, string Rut, string Giro,
+            string Representative, string Address, string City, string Phone, string Footer,
+            string ShopCode, string Status, string Source, string Synced) _fiscalInputs;
+
         private void UpdateFiscalPreviewText()
         {
-            var shop = _draft?.ShopInfo ?? new ReceiptShopInfo();
+            var shop = _draft?.ShopInfo;
+            var inputs = (CreatedAtMs, NextBoletaNumber, _draft?.UseReceipt42 == true,
+                shop?.Name, shop?.Rut, shop?.BusinessGiro, shop?.LegalRepresentativeRut,
+                shop?.Address, shop?.City, shop?.Phone, shop?.Footer, shop?.ShopCode,
+                shop?.ShopStatus, shop?.Source, shop?.SyncedAtUtc);
+            if (_fiscalInputs.Equals(inputs)) return;
             long venta = _totalDueMinor;
             long iva = (long)Math.Round(venta * 15.9657 / 100.0, MidpointRounding.AwayFromZero);
             var full = FiscalBoletaTextRenderer.Render(
-                shop,
+                shop ?? new ReceiptShopInfo(),
                 CreatedAtMs,
                 NextBoletaNumber,
                 venta,
                 iva,
                 _draft?.UseReceipt42 == true ? 42 : 32);
+            _fiscalInputs = inputs;
             FiscalPreviewText = full;
 
             var lines = full.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').ToList();
@@ -324,7 +349,6 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
             OnPropertyChanged(nameof(FiscalHeaderText));
             OnPropertyChanged(nameof(FiscalFooterText));
-            OnPropertyChanged(nameof(FiscalPreviewText));
         }
 
         /// <summary>Se la stampa automatica è attiva e il pagamento include contanti, invia la boleta direttamente alla stampante.</summary>
@@ -417,21 +441,23 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             var s = parameter as string;
             if (string.IsNullOrEmpty(s)) return;
-            int current = GetActiveFieldMinor();
-            int add;
+            long current = GetActiveFieldMinor();
+            if (current < 0) return;
+            long add;
             if (s == "00")
                 add = current * 100;
             else if (s.Length == 1 && s[0] >= '0' && s[0] <= '9')
                 add = current * 10 + (s[0] - '0');
             else
                 return;
+            if (!CanSetAmount(add, _activeField)) return;
             SetActiveFieldMinor(add);
         }
 
         private void Backspace()
         {
             int current = GetActiveFieldMinor();
-            SetActiveFieldMinor(current / 10);
+            if (current >= 0) SetActiveFieldMinor(current / 10);
         }
 
         private void ClearActiveField()
@@ -468,13 +494,29 @@ namespace Win7POS.Wpf.Pos.Dialogs
             RequestCashRefocus?.Invoke();
         }
 
+        private void RejectAmount(PaymentActiveField field)
+        {
+            if (field == PaymentActiveField.Cash) _cashRejected = true;
+            else _cardRejected = true;
+            NotifyDerived();
+        }
+
+        private bool CanSetAmount(long amount, PaymentActiveField field)
+        {
+            if (amount >= 0 && amount <= int.MaxValue) return true;
+            RejectAmount(field);
+            return false;
+        }
+
         private void AddQuickAmount(object parameter)
         {
             var add = ParseQuickAmount(parameter);
             if (add <= 0) return;
 
+            long total = (long)CashAmountMinor + add;
+            if (CashAmountMinor < 0 || !CanSetAmount(total, PaymentActiveField.Cash)) return;
             PrepareCashQuickAction();
-            CashReceived = (CashAmountMinor + add).ToString(CultureInfo.InvariantCulture);
+            CashReceived = total.ToString(CultureInfo.InvariantCulture);
             RequestCashCaretToEnd();
         }
 
@@ -488,6 +530,7 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         private void SetExactTotal()
         {
+            if (!CanSetAmount(_totalDueMinor, PaymentActiveField.Cash)) return;
             PrepareCashQuickAction();
             CashReceived = _totalDueMinor.ToString(CultureInfo.InvariantCulture);
             RequestCashCaretToEnd();
@@ -495,8 +538,10 @@ namespace Win7POS.Wpf.Pos.Dialogs
 
         private void SetRoundedTotal()
         {
-            PrepareCashQuickAction();
+            if (!CanSetAmount(_totalDueMinor, PaymentActiveField.Cash)) return;
             var rounded = RoundCashAmount(_totalDueMinor);
+            if (!CanSetAmount(rounded, PaymentActiveField.Cash)) return;
+            PrepareCashQuickAction();
             CashReceived = rounded.ToString(CultureInfo.InvariantCulture);
             RequestCashCaretToEnd();
         }
@@ -505,11 +550,12 @@ namespace Win7POS.Wpf.Pos.Dialogs
         {
             var rounded = ((minor + 500) / 1000) * 1000;
             if (rounded < minor) rounded += 1000;
-            return rounded > int.MaxValue ? int.MaxValue : rounded;
+            return rounded;
         }
 
         private void PayAllCard()
         {
+            if (!CanSetAmount(_totalDueMinor, PaymentActiveField.Card)) return;
             CashReceived = "0";
             CardAmount = _totalDueMinor.ToString(CultureInfo.InvariantCulture);
             ActiveField = PaymentActiveField.Cash;

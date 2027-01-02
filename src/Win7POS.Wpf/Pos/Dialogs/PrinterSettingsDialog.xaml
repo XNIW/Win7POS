@@ -28,7 +28,11 @@
 
         <TextBlock Grid.Row="0" Text="{loc:Loc printer.title}" Style="{StaticResource DialogTitleStyle}"/>
 
-        <Border Grid.Row="1"
+        <ScrollViewer x:Name="PrinterViewport" Grid.Row="1" Focusable="False" SizeChanged="OnPrinterViewportSizeChanged"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+        <Border MinWidth="748" MinHeight="340"
+                Width="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
+                Height="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
                 Background="#FCFBFE"
                 BorderBrush="#E4DBEF"
                 BorderThickness="1"
@@ -97,7 +101,7 @@
                                     <ComboBox x:Name="ReceiptPrinterCombo"
                                               AutomationProperties.AutomationId="PrinterSettings.ReceiptPrinter"
                                               MinHeight="36"
-                                              ItemsSource="{Binding InstalledPrinters}"
+                                              IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding InstalledPrinters}"
                                               DisplayMemberPath="Summary"
                                               SelectedValuePath="Name"
                                               SelectedValue="{Binding PrinterName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
@@ -110,7 +114,11 @@
                                                    Style="{StaticResource TypeCaptionStyle}"
                                                    TextWrapping="Wrap"/>
                                     </Border>
-                                    <TextBlock Text="{Binding PrinterHealth}" TextWrapping="Wrap" Margin="0,7,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                    <DockPanel Margin="0,7,0,0">
+                                        <Button DockPanel.Dock="Right" Content="{loc:Loc common.reload}" Style="{StaticResource OutlineButtonStyle}"
+                                                MinHeight="32" Padding="10,4" Margin="8,0,0,0" Command="{Binding RefreshPrintersCommand}"/>
+                                        <TextBlock Text="{Binding PrinterHealth}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                                    </DockPanel>
 
                                     <Grid Margin="0,14,0,0">
                                         <Grid.ColumnDefinitions>
@@ -245,7 +253,7 @@
                                                        Style="{StaticResource FormLabelTextStyle}"
                                                        Margin="0,0,0,5"/>
                                             <ComboBox MinHeight="34"
-                                                      ItemsSource="{Binding InstalledPrinters}"
+                                                      IsSynchronizedWithCurrentItem="False" ItemsSource="{Binding InstalledPrinters}"
                                                       DisplayMemberPath="Summary"
                                                       SelectedValuePath="Name"
                                                       SelectedValue="{Binding CashDrawerPrinterName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
@@ -483,6 +491,7 @@
                 </Grid>
             </Grid>
         </Border>
+        </ScrollViewer>
 
         <StackPanel Grid.Row="2"
                     Orientation="Horizontal"

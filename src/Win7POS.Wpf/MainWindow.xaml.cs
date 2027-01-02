@@ -413,40 +413,32 @@ namespace Win7POS.Wpf
             await SaveLanguagePreferenceAsync(selected).ConfigureAwait(true);
         }
 
+        private readonly PreferenceFeedback _languageFeedback = new PreferenceFeedback();
+        private readonly PreferenceFeedback _cartFeedback = new PreferenceFeedback();
+
         private async Task SaveLanguagePreferenceAsync(string selected)
         {
-            if (string.IsNullOrWhiteSpace(selected))
-            {
-                return;
-            }
-
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            var version = _languageFeedback.Begin();
+            var saved = false;
             try
             {
                 var factory = _languageSettingsFactory ?? _startupCoordinator?.Factory;
-                if (factory == null)
-                {
-                    return;
-                }
+                if (factory == null) return;
                 _languageSettingsFactory = factory;
-                await PosLocalization.Current
-                    .SetLanguageAsync(new SettingsRepository(factory), selected)
+                await PosLocalization.Current.SetLanguageAsync(new SettingsRepository(factory), selected)
                     .ConfigureAwait(true);
-                if (GetPosViewModel() != null)
-                {
-                    GetPosViewModel().SetStatus(
-                        PosLocalization.Current.Text("settings.languageSaved"),
-                        PosNoticeSeverity.Success);
-                }
+                saved = true;
             }
             catch (Exception ex)
             {
                 _logger.LogWarning("OnLanguageSelectionChanged: salvataggio lingua non completato", ex);
-                if (GetPosViewModel() != null)
-                {
-                    GetPosViewModel().SetStatus(
-                        PosLocalization.Current.Text("settings.languageSaveError"),
-                        PosNoticeSeverity.Error);
-                }
+            }
+            finally
+            {
+                if (_languageFeedback.Complete(version, saved) && !_cleanupCompleted)
+                    GetPosViewModel()?.SetStatus(PosLocalization.T(saved ? "settings.languageSaved" : "settings.languageSaveError"),
+                        saved ? PosNoticeSeverity.Success : PosNoticeSeverity.Error);
             }
         }
 
@@ -2462,6 +2454,7 @@ namespace Win7POS.Wpf
                     Owner = DialogOwnerHelper.GetSafeOwner()
                 };
 
+                dialog.ObservePreferences(posViewModel, _languageFeedback, _cartFeedback);
                 dialog.ShopDataRequested += (_, __) => OnMenuShopSettingsClick(this, new RoutedEventArgs());
                 dialog.PrinterSettingsRequested += (_, __) => OnMenuPrinterClick(this, new RoutedEventArgs());
                 dialog.DatabaseMaintenanceRequested += (_, __) => OnMenuDbClick(this, new RoutedEventArgs());
@@ -2474,12 +2467,18 @@ namespace Win7POS.Wpf
                 dialog.CartViewModeChangedRequested += async (_, mode) =>
                 {
                     var currentPosViewModel = GetPosViewModel();
-                    if (currentPosViewModel != null)
+                    var version = _cartFeedback.Begin();
+                    var saved = currentPosViewModel != null &&
                         await currentPosViewModel.SetCartViewModeAsync(mode).ConfigureAwait(true);
-                    PosViewControl?.RestoreScannerFocus();
+                    _cartFeedback.Complete(version, saved);
                 };
 
-                dialog.ShowDialog();
+                try { dialog.ShowDialog(); }
+                finally
+                {
+                    dialog.StopObserving();
+                    PosViewControl?.RestoreScannerFocus();
+                }
             }
             catch (Exception ex)
             {

@@ -294,6 +294,13 @@ namespace Win7POS.Wpf.Pos
             if (App.IsSafeStart)
                 return Array.Empty<InstalledPrinterInfo>();
 
+            return (await GetPrinterInventoryAsync().ConfigureAwait(false)).Queues;
+        }
+
+        // Even an empty cache must be distinguishable from a successful empty discovery.
+        internal async Task<(IReadOnlyList<InstalledPrinterInfo> Queues, bool Fresh)> GetPrinterInventoryAsync()
+        {
+            if (App.IsSafeStart) return (Array.Empty<InstalledPrinterInfo>(), false);
             Task<IReadOnlyList<InstalledPrinterInfo>> discoveryTask;
             lock (_printerDiscoverySync)
             {
@@ -322,16 +329,16 @@ namespace Win7POS.Wpf.Pos
             {
                 try
                 {
-                    return ClonePrinterInventory(
+                    return (ClonePrinterInventory(
                         await discoveryTask.ConfigureAwait(false),
-                        isFresh: true);
+                        isFresh: true), true);
                 }
                 catch (Exception ex)
                 {
                     _logger.LogWarning("Printer discovery failed; stale cached inventory returned.", ex);
                     lock (_printerDiscoverySync)
                     {
-                        return ClonePrinterInventory(_lastPrinterDiscovery, isFresh: false);
+                        return (ClonePrinterInventory(_lastPrinterDiscovery, isFresh: false), false);
                     }
                 }
             }
@@ -339,7 +346,7 @@ namespace Win7POS.Wpf.Pos
             _logger.LogWarning("Printer discovery timed out; stale cached inventory returned.");
             lock (_printerDiscoverySync)
             {
-                return ClonePrinterInventory(_lastPrinterDiscovery, isFresh: false);
+                return (ClonePrinterInventory(_lastPrinterDiscovery, isFresh: false), false);
             }
         }
 
@@ -2098,12 +2105,14 @@ namespace Win7POS.Wpf.Pos
                 return officialSnapshot.ToReceiptShopInfo();
             }
 
-            var name = await _settings.GetStringAsync(KeyShopName).ConfigureAwait(false);
-            var address = await _settings.GetStringAsync(KeyShopAddress).ConfigureAwait(false);
-            var city = await _settings.GetStringAsync(KeyShopCity).ConfigureAwait(false);
-            var rut = await _settings.GetStringAsync(KeyShopRut).ConfigureAwait(false);
-            var phone = await _settings.GetStringAsync(KeyShopPhone).ConfigureAwait(false);
-            var footer = await _settings.GetStringAsync(KeyShopFooter).ConfigureAwait(false);
+            var fields = await _settings.GetStringsAsync(new[] { KeyShopName, KeyShopAddress, KeyShopCity,
+                KeyShopRut, KeyShopPhone, KeyShopFooter }).ConfigureAwait(false);
+            fields.TryGetValue(KeyShopName, out var name);
+            fields.TryGetValue(KeyShopAddress, out var address);
+            fields.TryGetValue(KeyShopCity, out var city);
+            fields.TryGetValue(KeyShopRut, out var rut);
+            fields.TryGetValue(KeyShopPhone, out var phone);
+            fields.TryGetValue(KeyShopFooter, out var footer);
             return new ReceiptShopInfo
             {
                 Name = string.IsNullOrWhiteSpace(name) ? "Win7 POS Store" : name.Trim(),

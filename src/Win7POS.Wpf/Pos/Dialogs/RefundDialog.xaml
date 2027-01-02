@@ -65,12 +65,14 @@
         <!-- Selettore modalità: due card -->
         <TextBlock Grid.Row="1" Text="{loc:Loc refund.operationType}" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,6"/>
         <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,10">
-            <Border x:Name="CardStorno" Padding="14,10" Margin="0,0,10,0" CornerRadius="6" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Cursor="Hand"
+            <Border x:Name="CardStorno" Padding="14,10" Margin="0,0,10,0" CornerRadius="6" Cursor="Hand"
                     Focusable="True" MouseLeftButtonDown="CardStorno_Click" KeyDown="CardStorno_KeyDown"
                     AutomationProperties.AutomationId="Refund.FullVoid"
                     AutomationProperties.Name="{loc:Loc refund.fullVoid}">
                 <Border.Style>
                     <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+                        <Setter Property="BorderThickness" Value="1"/>
                         <Setter Property="Background" Value="{StaticResource BackgroundLightBrush}"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsFullVoid}" Value="True">
@@ -87,15 +89,17 @@
                 </Border.Style>
                 <StackPanel>
                     <TextBlock Text="{loc:Loc refund.fullVoid}" FontWeight="SemiBold" FontSize="12"/>
-                    <TextBlock Text="{loc:Loc refund.fullVoidHelp}" FontSize="11" Foreground="Gray" Margin="0,2,0,0"/>
+                    <TextBlock Text="{loc:Loc refund.fullVoidHelp}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
                 </StackPanel>
             </Border>
-            <Border x:Name="CardReso" Padding="14,10" Margin="0,0,0,0" CornerRadius="6" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Cursor="Hand"
+            <Border x:Name="CardReso" Padding="14,10" Margin="0,0,0,0" CornerRadius="6" Cursor="Hand"
                     Focusable="True" MouseLeftButtonDown="CardReso_Click" KeyDown="CardReso_KeyDown"
                     AutomationProperties.AutomationId="Refund.PartialReturn"
                     AutomationProperties.Name="{loc:Loc refund.partialReturn}">
                 <Border.Style>
                     <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+                        <Setter Property="BorderThickness" Value="1"/>
                         <Setter Property="Background" Value="{StaticResource BackgroundLightBrush}"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsPartialReturn}" Value="True">
@@ -112,7 +116,7 @@
                 </Border.Style>
                 <StackPanel>
                     <TextBlock Text="{loc:Loc refund.partialReturn}" FontWeight="SemiBold" FontSize="12"/>
-                    <TextBlock Text="{loc:Loc refund.partialReturnHelp}" FontSize="11" Foreground="Gray" Margin="0,2,0,0"/>
+                    <TextBlock Text="{loc:Loc refund.partialReturnHelp}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
                 </StackPanel>
             </Border>
         </StackPanel>
@@ -162,7 +166,7 @@
                 </DataGrid.CellStyle>
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="{loc:Loc pos.cart.barcode}" Binding="{Binding Barcode}" IsReadOnly="True" Width="110"/>
-                    <DataGridTextColumn Header="{loc:Loc refund.name}" Binding="{Binding Name}" IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="{loc:Loc refund.name}" Binding="{Binding Name}" IsReadOnly="True" Width="*" MinWidth="216"/>
                     <DataGridTextColumn Header="{loc:Loc refund.sold}" Binding="{Binding SoldQty}" IsReadOnly="True" Width="60"/>
                     <DataGridTextColumn Header="{loc:Loc refund.alreadyReturned}" Binding="{Binding RefundedQty}" IsReadOnly="True" Width="60"/>
                     <DataGridTextColumn Header="{loc:Loc refund.available}" Binding="{Binding RemainingQty}" IsReadOnly="True" Width="50"/>

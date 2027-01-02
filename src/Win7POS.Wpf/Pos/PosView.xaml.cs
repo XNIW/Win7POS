@@ -19,6 +19,17 @@ namespace Win7POS.Wpf.Pos
         private ListBox _scrollTarget;
         private bool _barcodeComposing;
 
+        private void OnCheckoutWidthChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!e.WidthChanged) return;
+            // Keep the command labels and target sizes. Reserve the right side for the amount and Pay.
+            var compact = e.NewSize.Width < 980;
+            FooterSuspendIcon.Visibility = FooterRecoverIcon.Visibility = FooterClearIcon.Visibility =
+                FooterTotalLabel.Visibility = FooterDiscountLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            FooterDiscountSign.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            FooterItemsSummary.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
+        }
+
         public PosView() : this(null) { }
 
         internal PosView(PosWorkflowService service)

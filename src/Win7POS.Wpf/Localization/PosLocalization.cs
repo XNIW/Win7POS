@@ -103,18 +103,31 @@ namespace Win7POS.Wpf.Localization
         public event EventHandler LanguageChanged;
         public event PropertyChangedEventHandler PropertyChanged;
 
+        private readonly SemaphoreSlim _languageGate = new SemaphoreSlim(1, 1);
+
         public async Task LoadAsync(SettingsRepository settings)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
-            var stored = await settings.GetStringAsync(AppSettingKeys.UiLanguage).ConfigureAwait(false);
-            SetLanguage(stored);
+            await _languageGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                var stored = await Task.Run(() => settings.GetStringAsync(AppSettingKeys.UiLanguage)).ConfigureAwait(true);
+                SetLanguage(stored);
+            }
+            finally { _languageGate.Release(); }
         }
 
         public async Task SetLanguageAsync(SettingsRepository settings, string languageCode)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
-            var normalized = SetLanguage(languageCode);
-            await settings.SetStringAsync(AppSettingKeys.UiLanguage, normalized).ConfigureAwait(false);
+            var normalized = NormalizeLanguage(languageCode);
+            await _languageGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                await Task.Run(() => settings.SetStringAsync(AppSettingKeys.UiLanguage, normalized)).ConfigureAwait(true);
+                SetLanguage(normalized);
+            }
+            finally { _languageGate.Release(); }
         }
 
         public string SetLanguage(string languageCode)
@@ -552,12 +565,12 @@ namespace Win7POS.Wpf.Localization
             new TranslationEntry("supplierExcelImport.chooseExcelButton", "Choose supplier Excel", "Elegir Excel proveedor", "Scegli Excel fornitore", "选择供应商 Excel"),
             new TranslationEntry("supplierExcelImport.flowHelp", "The existing ProductDb/CSV flow stays separate. This wizard uses Android keys: barcode, productName, itemNumber, purchasePrice, retailPrice, quantity, supplier, category, secondProductName.", "El flujo ProductDb/CSV existente queda separado. Este asistente usa claves Android: barcode, productName, itemNumber, purchasePrice, retailPrice, quantity, supplier, category, secondProductName.", "Il flusso ProductDb/CSV esistente resta separato. Questo wizard usa le chiavi Android: barcode, productName, itemNumber, purchasePrice, retailPrice, quantity, supplier, category, secondProductName.", "现有 ProductDb/CSV 流程保持分离。此向导使用 Android 键：barcode、productName、itemNumber、purchasePrice、retailPrice、quantity、supplier、category、secondProductName。"),
             new TranslationEntry("supplierExcelImport.requiredColumnsHelp", "Required: barcode, productName, secondProductName or itemNumber, purchasePrice. Disable wrong columns or fix the Android key, then press Analyze to recalculate.", "Requeridos: barcode, productName, secondProductName o itemNumber, purchasePrice. Deshabilita columnas incorrectas o corrige la clave Android y presiona Analizar.", "Richiesti: barcode, productName, secondProductName o itemNumber, purchasePrice. Disabilita colonne errate o correggi la chiave Android, poi premi Analizza per ricalcolare.", "必填：barcode、productName、secondProductName 或 itemNumber、purchasePrice。禁用错误列或修正 Android 键，然后点击分析重新计算。"),
-            new TranslationEntry("supplierExcelImport.columnEnabled", "enabled", "habilitada", "enabled", "启用"),
-            new TranslationEntry("supplierExcelImport.columnOriginalName", "originalColumnName", "originalColumnName", "originalColumnName", "原始列名"),
-            new TranslationEntry("supplierExcelImport.columnCanonicalKey", "canonicalKey", "canonicalKey", "canonicalKey", "规范键"),
-            new TranslationEntry("supplierExcelImport.columnHeaderSource", "headerSource", "headerSource", "headerSource", "表头来源"),
-            new TranslationEntry("supplierExcelImport.columnConfidence", "confidence", "confidence", "confidence", "置信度"),
-            new TranslationEntry("supplierExcelImport.columnSampleValues", "sampleValues", "sampleValues", "sampleValues", "示例值"),
+            new TranslationEntry("supplierExcelImport.columnEnabled", "enabled", "Activa", "Attiva", "启用"),
+            new TranslationEntry("supplierExcelImport.columnOriginalName", "originalColumnName", "Columna de Excel", "Colonna Excel", "原始列名"),
+            new TranslationEntry("supplierExcelImport.columnCanonicalKey", "canonicalKey", "Campo de destino", "Campo di destinazione", "规范键"),
+            new TranslationEntry("supplierExcelImport.columnHeaderSource", "headerSource", "Origen", "Origine", "表头来源"),
+            new TranslationEntry("supplierExcelImport.columnConfidence", "confidence", "Fiabilidad", "Affidabilità", "置信度"),
+            new TranslationEntry("supplierExcelImport.columnSampleValues", "sampleValues", "Ejemplos", "Esempi", "示例值"),
             new TranslationEntry("supplierExcelImport.warnings", "Warnings", "Advertencias", "Warning", "警告"),
             new TranslationEntry("supplierExcelImport.errors", "Errors", "Errores", "Errori", "错误"),
             new TranslationEntry("supplierExcelImport.retailPriceWarning", "Rows with purchasePrice but empty retailPrice do not overwrite retail price. Fill retailPrice to confirm the change.", "Las filas con purchasePrice y retailPrice vacio no sobrescriben el precio venta. Completa retailPrice para confirmar el cambio.", "Attenzione: righe con purchasePrice ma retailPrice vuoto non sovrascrivono il prezzo vendita. Compila retailPrice per confermare il cambio.", "有 purchasePrice 但 retailPrice 为空的行不会覆盖销售价。填写 retailPrice 以确认更改。"),
@@ -754,6 +767,9 @@ namespace Win7POS.Wpf.Localization
             new TranslationEntry("payment.changeCashOnly", "Change (cash only): {0}", "Vuelto (solo efectivo): {0}", "Resto (solo contanti): {0}", "找零（仅现金）：{0}"),
             new TranslationEntry("payment.missing", "Missing: {0}", "Falta: {0}", "Manca: {0}", "还差：{0}"),
             new TranslationEntry("payment.cardOverBalance", "Card cannot exceed the balance due. Reduce card or move the extra to cash.", "La tarjeta no puede superar el saldo a pagar. Reduce tarjeta o mueve el excedente a efectivo.", "La carta non può superare il saldo da pagare. Riduci carta o sposta l'eccedenza su contanti.", "银行卡金额不能超过应付余额。请减少刷卡金额或把超出部分转为现金。"),
+            new TranslationEntry("payment.cardExcess", "Reduce card by {0}", "Reduce la tarjeta en {0}", "Riduci la carta di {0}", "刷卡金额需减少 {0}"),
+            new TranslationEntry("payment.invalidAmount", "Correct the amount", "Corrige el importe", "Correggi l’importo", "请更正金额"),
+            new TranslationEntry("payment.exactPaid", "Exact payment", "Pago exacto", "Importo esatto", "金额正好"),
             new TranslationEntry("payment.openDrawer", "Open cash drawer", "Abrir caja", "Apri cassa", "打开钱箱"),
             new TranslationEntry("payment.cashOnly", "cash only", "solo efectivo", "solo per contanti", "仅现金"),
             new TranslationEntry("payment.suspend", "Suspend", "Suspender", "Sospendi", "挂起"),
@@ -798,6 +814,17 @@ namespace Win7POS.Wpf.Localization
             new TranslationEntry("refund.zero", "Zero", "Cero", "Azzera", "清零"),
 
             new TranslationEntry("settings.shopTitle", "Official shop data", "Datos oficiales del local", "Dati negozio ufficiali", "官方店铺数据"),
+            new TranslationEntry("printer.searchingQueues", "Looking for printers…", "Buscando impresoras…", "Ricerca stampanti…", "正在查找打印机…"),
+            new TranslationEntry("printer.emptyQueues", "No printers found", "No se encontraron impresoras", "Nessuna stampante trovata", "未找到打印机"),
+            new TranslationEntry("printer.staleQueues", "List out of date · reload", "Lista desactualizada · recarga", "Elenco non aggiornato · ricarica", "列表已过期 · 请刷新"),
+            new TranslationEntry("printer.previewFailed", "Preview unavailable · reload", "Vista previa no disponible · recarga", "Anteprima non disponibile · ricarica", "无法预览 · 请刷新"),
+            new TranslationEntry("settings.saving", "Saving…", "Guardando…", "Salvataggio…", "正在保存…"),
+            new TranslationEntry("settings.saved", "Saved", "Guardado", "Salvato", "已保存"),
+            new TranslationEntry("settings.saveFailed", "Not saved · select again to retry", "Sin guardar · vuelve a elegir", "Non salvato · scegli di nuovo", "未保存 · 请重新选择"),
+            new TranslationEntry("settings.configuredPrinter", "Configured · {0}", "Configurada · {0}", "Configurata · {0}", "已配置 · {0}"),
+            new TranslationEntry("settings.defaultPrinter", "Windows default", "Predeterminada de Windows", "Predefinita Windows", "Windows 默认"),
+            new TranslationEntry("settings.noPrinter", "No printer selected", "Sin impresora seleccionada", "Nessuna stampante scelta", "未选择打印机"),
+            new TranslationEntry("settings.currentLanguage", "English", "Español", "Italiano", "简体中文"),
             new TranslationEntry("settings.hubIntro", "Choose what you want to configure.", "Elige que quieres configurar.", "Scegli cosa configurare.", "选择要配置的内容。"),
             new TranslationEntry("settings.groupStore", "Store and checkout", "Local y caja", "Negozio e cassa", "店铺与收银"),
             new TranslationEntry("settings.groupWorkstation", "Workstation", "Puesto de caja", "Postazione", "收银工作站"),

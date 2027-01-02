@@ -319,7 +319,12 @@ namespace Win7POS.Wpf.UiSmokeHarness
 
             Environment.SetEnvironmentVariable("WIN7POS_DATA_DIR", dataDir);
             Environment.SetEnvironmentVariable("WIN7POS_SAFE_START", "1");
-            if (PosDatabaseAuthorityQaProbe.TryRun(args, PosDbOptions.Default(), "harness", out var authorityProbeExit))
+            // Default also creates logs, exports and backups. For the offline seed the final
+            // empty-directory check must still reject those entries if supplied by the caller.
+            var authorityOptions = HasArg(args, "--offline-sales-sandbox")
+                ? PosDbOptions.ForPath(AppPaths.DbPath)
+                : PosDbOptions.Default();
+            if (PosDatabaseAuthorityQaProbe.TryRun(args, authorityOptions, "harness", out var authorityProbeExit))
             { Environment.ExitCode = authorityProbeExit; return; }
             if (historicalGuidedApplication || HasArg(args, "--authenticated-shell-ux-smoke") || HasArg(args, "--operator-dialog-geometry-smoke") || HasArg(args, "--historical-sales-import-foundation") || HasArg(args, "--historical-sales-import-crash-probe") ||
                 HasArg(args, "--historical-sales-import-crash-verify") || HasArg(args, "--historical-sales-import-smoke") || HasArg(args, "--historical-sales-import-load") || HasArg(args,"--historical-cloud-sync-probe"))
@@ -364,7 +369,6 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 Environment.ExitCode = historicalApplication.Run();
                 return;
             }
-            var authorityOptions = PosDbOptions.Default();
             using var databaseAuthority = File.Exists(authorityOptions.DbPath)
                 ? PosDatabaseAuthorityLease.AcquireOperational(authorityOptions)
                 : PosDatabaseAuthorityLease.AcquireSyntheticNew(authorityOptions);
@@ -2885,11 +2889,13 @@ WHERE id = @id;",
                         paymentView,
                         new Size(1280, 720),
                         Path.Combine(outputDirectory, "payment-receipt-preview.png"),
-                        rendered => VerifyInitialFocusContract(
-                            rendered,
-                            ((PaymentView)rendered).FindName("CashBox") as FrameworkElement,
-                            "Payment.CashAmount",
-                            "payment cash input")).ConfigureAwait(true);
+                        rendered =>
+                        {
+                            VerifyInitialFocusContract(rendered,
+                                ((PaymentView)rendered).FindName("CashBox") as FrameworkElement,
+                                "Payment.CashAmount", "payment cash input");
+                            VerifyPaymentSurface((PaymentView)rendered, paymentViewModel);
+                        }).ConfigureAwait(true);
                 }
 
                 var printerViewModel = new PrinterSettingsViewModel
@@ -3021,6 +3027,264 @@ WHERE id = @id;",
                 }
             }
 
+            private static void VerifyCompactCheckout()
+            {
+                var view = new PosView { DataContext = new PosLayoutPreviewDataContext(populated: true) };
+                var amount = (TextBlock)view.FindName("CheckoutAmount");
+                var total = (Grid)view.FindName("FooterTotalPanel");
+                var summary = (FrameworkElement)view.FindName("FooterItemsSummary");
+                var pay = (Button)view.FindName("FooterPayButton");
+                var tools = (ScrollViewer)view.FindName("PosToolActionsPanel");
+                var list = (ListBox)view.FindName("CartListBox");
+                foreach (var size in new[] { new Size(800, 500), new Size(1366, 668), new Size(800, 500) })
+                {
+                    view.Width = size.Width;
+                    view.Height = size.Height;
+                    view.Measure(size);
+                    view.Arrange(new Rect(size));
+                    view.UpdateLayout();
+                    FunctionalCompletionSmoke.Require(amount.Text == "13.457" && IsRenderedWithin(amount, total) &&
+                        total.TranslatePoint(new Point(), view).X >= summary.TranslatePoint(new Point(summary.ActualWidth, 0), view).X &&
+                        total.TranslatePoint(new Point(total.ActualWidth, 0), view).X <= pay.TranslatePoint(new Point(), view).X &&
+                        IsRenderedWithin(pay, view) && pay.ActualHeight >= 48 && pay.ActualWidth >= 240,
+                        "checkout amount and pay button must remain separate after resize");
+                    FunctionalCompletionSmoke.Require(tools.ScrollableHeight == 0 ||
+                        tools.ComputedVerticalScrollBarVisibility == Visibility.Visible, "checkout tools clipped");
+                }
+                view.DataContext = new CartPerformanceDataContext(CartViewMode.Rows, 16);
+                view.UpdateLayout();
+                var viewport = FindVisualDescendants<ScrollContentPresenter>(list).First();
+                var remove = FindVisualDescendants<Button>(list).First(b => b.Content as string == "X");
+                FunctionalCompletionSmoke.Require(IsRenderedWithin(remove, viewport) && remove.ActualWidth >= 36,
+                    "remove action covered by cart scrollbar");
+                view.DataContext = new CartPerformanceDataContext(CartViewMode.Grid, 4);
+                view.UpdateLayout();
+                var grid = (ListBox)view.FindName("CartGridListBox");
+                var name = FindVisualDescendants<TextBlock>(grid).First(b => b.Text.StartsWith("Performance product", StringComparison.Ordinal));
+                FunctionalCompletionSmoke.Require(name.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    name.MaxHeight >= 2 * name.LineHeight && Equals(name.ToolTip, name.Text),
+                    "long product names need two full lines and an unabridged tooltip");
+            }
+
+            private static void VerifyPaymentSurface(PaymentView view, PaymentViewModel vm)
+            {
+                VerifyCompactCheckout();
+                var status = FindVisualDescendants<TextBlock>(view).Single(x =>
+                    AutomationProperties.GetAutomationId(x) == "Payment.BalanceStatus");
+                var confirm = FindVisualDescendants<Button>(view).Single(x => x.Command == vm.ConfirmCommand);
+                var colors = new HashSet<Color>();
+                var keypad = FindVisualDescendants<Button>(view.PaymentKeypad)
+                    .Where(b => b.Command == vm.AppendDigitCommand || b.Command == vm.BackspaceCommand).ToArray();
+                var host = Window.GetWindow(view);
+                FunctionalCompletionSmoke.Require(keypad.Count(b => b.Command == vm.AppendDigitCommand) == 11 &&
+                    keypad.Count(b => b.Command == vm.BackspaceCommand) == 1, "payment keypad buttons");
+                var field = vm.ActiveField;
+                var cash = vm.CashReceived;
+                var card = vm.CardAmount;
+                var size = new Size(view.Width, view.Height);
+                try
+                {
+                    foreach (var viewport in new[] { new Size(1024, 660), new Size(800, 560), new Size(799, 559), size })
+                    {
+                        view.Width = viewport.Width;
+                        view.Height = viewport.Height;
+                        view.UpdateLayout();
+                        FunctionalCompletionSmoke.Require(view.ActualWidth == viewport.Width && view.ActualHeight == viewport.Height,
+                            "payment viewport not applied");
+                        var scroll = (ScrollViewer)view.FindName("PaymentViewport");
+                        FunctionalCompletionSmoke.Require(scroll.ScrollableWidth == 0 && scroll.ScrollableHeight == 0 &&
+                            IsRenderedWithin(confirm, view), "payment footer obscured by redundant scrollbars");
+                        var quick = FindVisualDescendants<Button>(view).Where(b => b.Command == vm.SetRoundedTotalCommand ||
+                            b.Command == vm.SetExactTotalCommand || b.Command == vm.PayAllCardCommand).ToArray();
+                        FunctionalCompletionSmoke.Require(quick.Length == 3 && quick.All(b =>
+                            FindVisualDescendants<TextBlock>(b).Any(t => !string.IsNullOrEmpty(t.Text) &&
+                                t.TextWrapping == TextWrapping.Wrap && IsRenderedWithin(t, b))),
+                            "quick payment labels clipped");
+                        foreach (var b in keypad)
+                        {
+                            var bounds = b.TransformToAncestor(view).TransformBounds(new Rect(b.RenderSize));
+                            var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+                            FunctionalCompletionSmoke.Require(bounds.Width >= 36 && bounds.Height >= 36 &&
+                                new Rect(view.RenderSize).Contains(bounds), "payment key clipped");
+                            var hit = view.InputHitTest(center) as DependencyObject;
+                            FunctionalCompletionSmoke.Require(hit != null && (hit == b || b.IsAncestorOf(hit)),
+                                "payment keypad hit area after resize");
+                            var throughHost = host.InputHitTest(view.TranslatePoint(center, host)) as DependencyObject;
+                            FunctionalCompletionSmoke.Require(throughHost != null && (throughHost == b || b.IsAncestorOf(throughHost)),
+                                "payment keypad hit area in host");
+                        }
+                    }
+                    void Check(string paid, string byCard)
+                    {
+                        vm.CashReceived = paid;
+                        vm.CardAmount = byCard;
+                        view.UpdateLayout();
+                        FunctionalCompletionSmoke.Require(status.Text == vm.RestoOrMissingDisplay &&
+                            confirm.IsEnabled == vm.IsValid && IsRenderedWithin(status, view) &&
+                            colors.Add(((SolidColorBrush)status.Foreground).Color), "payment balance text, style or command");
+                    }
+                    Check("1500", "0");
+                    Check("1000", "15000");
+                    Check("7000", "7691");
+                    Check("15000", "0");
+                    vm.CashReceived = vm.CardAmount = "50000000";
+                    vm.ActiveField = PaymentActiveField.Cash;
+                    vm.AppendDigitCommand.Execute("00");
+                    vm.ActiveField = PaymentActiveField.Card;
+                    vm.AppendDigitCommand.Execute("00");
+                    vm.ClearFieldCommand.Execute(null);
+                    bool accepted = false;
+                    void Closed(bool ok) => accepted |= ok;
+                    vm.RequestClose += Closed;
+                    try
+                    {
+                        view.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(view),
+                            Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+                        FunctionalCompletionSmoke.Require(!accepted && !confirm.IsEnabled && !vm.TryConfirm(),
+                            "Enter accepted a rejected cash field");
+                    }
+                    finally { vm.RequestClose -= Closed; }
+                }
+                finally
+                {
+                    vm.ActiveField = field;
+                    vm.CashReceived = cash;
+                    vm.CardAmount = card;
+                    view.Width = size.Width;
+                    view.Height = size.Height;
+                    view.UpdateLayout();
+                }
+            }
+
+            private static void VerifySettingsHub(SettingsHubDialog hub, bool recovery)
+            {
+                var surface = RequireOverlayCard(hub);
+                var buttons = FindVisualDescendants<Button>(hub.Cards).Where(b => b.IsVisible).ToArray();
+                var expected = recovery
+                    ? new[] { "OnlineAccessButton", "LanguageButton", "DatabaseMaintenanceButton", "SyncCenterButton", "AboutButton" }
+                    : new[] { "ShopDataButton", "PrinterSettingsButton", "CustomerDisplayButton", "LanguageButton",
+                        "CartViewButton", "DatabaseMaintenanceButton", "UsersRolesButton", "SyncCenterButton", "AboutButton" };
+                FunctionalCompletionSmoke.Require(buttons.Select(b => b.Name).SequenceEqual(expected) && buttons.All(b =>
+                    !string.IsNullOrWhiteSpace(AutomationProperties.GetName(b)) && b.ActualHeight >= 44),
+                    "settings actions or localized names missing");
+                FunctionalCompletionSmoke.Require(hub.CloseButton.IsCancel && IsRenderedWithin(hub.CloseButton, surface) &&
+                    hub.SettingsScroll.TranslatePoint(new Point(0, hub.SettingsScroll.ActualHeight), surface).Y <=
+                    hub.CloseButton.TranslatePoint(new Point(0, 0), surface).Y + 1, "settings footer clipped");
+                FunctionalCompletionSmoke.Require(hub.StoreSettingsGrid.Columns ==
+                    (recovery || hub.Cards.ActualWidth < 610 ? 1 : 2), "settings column count");
+                var first = buttons[0];
+                first.Focus();
+                first.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+                var next = Keyboard.FocusedElement as UIElement;
+                next?.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous));
+                FunctionalCompletionSmoke.Require(next != null && next != first && Keyboard.FocusedElement == first,
+                    "settings forward/back focus traversal");
+                if (hub.SettingsScroll.ScrollableHeight > 0)
+                {
+                    hub.SettingsScroll.ScrollToBottom();
+                    hub.UpdateLayout();
+                    FunctionalCompletionSmoke.Require(hub.SettingsScroll.VerticalOffset > 0 &&
+                        IsRenderedWithin(hub.CloseButton, surface), "settings body did not scroll independently");
+                    hub.SettingsScroll.ScrollToTop();
+                    hub.UpdateLayout();
+                }
+            }
+
+            // Measure the native content in DIP. No OS display setting or monitor is changed.
+            private static void VerifySettingsWorkAreas()
+            {
+                var saved = PosLocalization.Current.CurrentLanguage;
+                try
+                {
+                    foreach (var language in new[] { "it", "es", "en", "zh-CN" })
+                    {
+                        PosLocalization.Current.SetLanguage(language);
+                        var hub = new SettingsHubDialog(syncDisabled: true);
+                        using var printerVm = new PrinterSettingsViewModel { TestReceiptPreview = new string('8', 120) };
+                        var printer = new PrinterSettingsDialog(printerVm);
+                        try
+                        {
+                            var content = (FrameworkElement)hub.DialogContent;
+                            foreach (var pixels in new[] { 1024, 1280, 1366 })
+                            foreach (var scale in new[] { 1.0, 1.25, 2.0 })
+                            {
+                                var size = new Size(Math.Min(760, pixels / scale - 48) - 48,
+                                    Math.Min(620, (pixels == 1280 ? 720 : 768) / scale - 88) - 48);
+                                var body = (FrameworkElement)printer.DialogContent;
+                                var work = new Size(Math.Min(812, pixels / scale - 96),
+                                    Math.Min(632, (pixels == 1280 ? 720 : 768) / scale - 136));
+                                body.Measure(work);
+                                body.Arrange(new Rect(work));
+                                body.UpdateLayout();
+                                var footer = FindVisualDescendants<Button>(body).Single(b => b.IsCancel);
+                                var area = printer.PrinterViewport;
+                                var frame = (FrameworkElement)area.Content;
+                                var overflow = area.ActualWidth < frame.MinWidth || area.ActualHeight < frame.MinHeight;
+                                FunctionalCompletionSmoke.Require(overflow
+                                    ? area.ComputedHorizontalScrollBarVisibility == Visibility.Visible ||
+                                      area.ComputedVerticalScrollBarVisibility == Visibility.Visible
+                                    : area.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled &&
+                                      area.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled,
+                                    "printer settings scrollbars must follow the available space");
+                                FunctionalCompletionSmoke.Require(!double.IsNaN(frame.Width) && !double.IsNaN(frame.Height) &&
+                                    Math.Abs(frame.Width - area.ViewportWidth) < 1 && Math.Abs(frame.Height - area.ViewportHeight) < 1,
+                                    "printer frame detached from its viewport");
+                                var card = printer.TestReceiptPreviewCard;
+                                var right = card.TranslatePoint(new Point(card.ActualWidth, 0), area).X;
+                                FunctionalCompletionSmoke.Require(IsRenderedWithin(footer, body) && area.ViewportHeight > 0 &&
+                                    card.ActualWidth > 0 && right <= area.ExtentWidth + 1,
+                                    "printer preview or cancel inaccessible " + language + " " + pixels + " " + scale);
+                                content.Measure(size);
+                                content.Arrange(new Rect(size));
+                                content.UpdateLayout();
+                                FunctionalCompletionSmoke.Require(hub.SyncCenterButton.Visibility == Visibility.Collapsed &&
+                                    hub.CloseButton.ActualHeight > 0 && IsRenderedWithin(hub.CloseButton, content) &&
+                                    hub.SettingsScroll.ActualHeight > 0 && hub.SettingsScroll.ExtentWidth <= hub.SettingsScroll.ViewportWidth + 1 &&
+                                    hub.WorkstationSettingsGrid.Columns == (hub.Cards.ActualWidth < 610 ? 1 : 2),
+                                    "settings content outside simulated work area " + language + " " + pixels + " " + scale);
+                            }
+                        }
+                        finally { printer.Close(); hub.Close(); }
+                    }
+                }
+                finally { PosLocalization.Current.SetLanguage(saved); }
+            }
+
+            private async Task VerifySuspendedPrinterAsync()
+            {
+                var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var vm = new PrinterSettingsViewModel { ReceiptEnabled = true, PrinterName = "QA_pending" };
+                vm.ConfigureLoading(async wide => { await pending.Task; return "late preview"; }, () => true);
+                vm.RefreshPrintersRequested += () => vm.LoadInventoryAsync(async () =>
+                {
+                    await pending.Task;
+                    return (new[] { new InstalledPrinterInfo { Name = "late" } }, true);
+                });
+                var timer = Stopwatch.StartNew();
+                var dialog = new PrinterSettingsDialog(vm) { Owner = this };
+                dialog.ContentRendered += vm.OnFirstRender;
+                bool interactive = false;
+                dialog.ContentRendered += (_, __) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    interactive = dialog.IsVisible && !pending.Task.IsCompleted && !vm.ActiveRefreshOperation.IsCompleted &&
+                        !vm.ActivePreview.IsCompleted && vm.CancelCommand.CanExecute(null) && !vm.ConfirmCommand.CanExecute(null);
+                    timer.Stop();
+                    if (interactive) vm.CancelCommand.Execute(null);
+                    else dialog.Close();
+                }));
+                try
+                {
+                    dialog.ShowDialog();
+                    FunctionalCompletionSmoke.Require(interactive && !dialog.IsVisible && !pending.Task.IsCompleted &&
+                        !vm.IsCurrent, "pending printer window not cancellable before response");
+                }
+                finally { pending.TrySetResult(true); }
+                await Task.WhenAll(vm.ActivePreview, vm.ActiveRefreshOperation);
+                FunctionalCompletionSmoke.Require(vm.TestReceiptPreview == "" && vm.InstalledPrinters.Count == 0 &&
+                    vm.PrinterName == "QA_pending", "printer result arrived after close");
+                Console.WriteLine("PRINTER_SIMULATED_INTERACTIVE_MS=" + timer.ElapsedMilliseconds);
+            }
+
             public async Task<string> CaptureSettingsAuditAsync(string outputDirectory)
             {
                 Directory.CreateDirectory(outputDirectory);
@@ -3032,14 +3296,19 @@ WHERE id = @id;",
 
                 await CaptureDialogAsync(
                     new SettingsHubDialog(),
-                    Path.Combine(outputDirectory, "settings-hub.png")).ConfigureAwait(true);
+                    Path.Combine(outputDirectory, "settings-hub.png"),
+                    verifyRendered: dialog => VerifySettingsHub((SettingsHubDialog)dialog, false)).ConfigureAwait(true);
                 var compactSettingsHub = new SettingsHubDialog { Width = 640, Height = 520 };
                 await CaptureDialogAsync(
                     compactSettingsHub,
-                    Path.Combine(outputDirectory, "settings-hub-compact.png")).ConfigureAwait(true);
+                    Path.Combine(outputDirectory, "settings-hub-compact.png"),
+                    verifyRendered: dialog => VerifySettingsHub((SettingsHubDialog)dialog, false)).ConfigureAwait(true);
                 await CaptureDialogAsync(
                     new SettingsHubDialog(recoveryMode: true),
-                    Path.Combine(outputDirectory, "settings-hub-recovery.png")).ConfigureAwait(true);
+                    Path.Combine(outputDirectory, "settings-hub-recovery.png"),
+                    verifyRendered: dialog => VerifySettingsHub((SettingsHubDialog)dialog, true)).ConfigureAwait(true);
+                VerifySettingsWorkAreas();
+                await VerifySuspendedPrinterAsync();
                 await CaptureDialogAsync(
                     CreateCustomerDisplaySettingsDialog(),
                     Path.Combine(outputDirectory, "customer-display-settings.png")).ConfigureAwait(true);
@@ -3320,6 +3589,7 @@ WHERE id = @id;",
                     "refund-full-void.png",
                     "daily-close-receipt-preview.png",
                     "settings-hub.png",
+                    "settings-hub-compact.png",
                     "sync-center.png",
                     "database-maintenance.png",
                     "printer-settings-preview.png",
@@ -3538,6 +3808,14 @@ WHERE id = @id;",
                         throw new InvalidOperationException("POS element clipped: " + name);
                 }
 
+                var footer = (FrameworkElement)view.FindName("PosCheckoutFooter");
+                var total = (FrameworkElement)view.FindName("FooterTotalPanel");
+                var pay = (Button)view.FindName("FooterPayButton");
+                FunctionalCompletionSmoke.Require(IsRenderedWithin(total, footer) && IsRenderedWithin(pay, footer) &&
+                    Math.Abs(total.TranslatePoint(new Point(0, total.ActualHeight / 2), footer).Y -
+                        pay.TranslatePoint(new Point(0, pay.ActualHeight / 2), footer).Y) <= 2 &&
+                    pay.ActualHeight >= 48, "checkout total and pay row");
+
                 var emptyState = FindVisualDescendants<FrameworkElement>(view)
                     .FirstOrDefault(element => string.Equals(
                         AutomationProperties.GetAutomationId(element),
@@ -3616,6 +3894,20 @@ WHERE id = @id;",
                     .ConfigureAwait(true)).FirstOrDefault();
                 if (source == null)
                     throw new InvalidOperationException("Product editor fixture was not found.");
+                var newEditor = CreateProductEditDialog();
+                try
+                {
+                    var label = RequireNamed<TextBlock>(newEditor, "ImagePreviewLabel");
+                    label.DataContext = newEditor.DataContext;
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                    FunctionalCompletionSmoke.Require(label.Visibility == Visibility.Collapsed &&
+                        label.TextWrapping == TextWrapping.Wrap, "New product shows an orphan image label.");
+                }
+                finally
+                {
+                    newEditor.Close();
+                }
+
                 var editor = new ProductEditDialog(
                     await CreateArticleViewModelAsync(
                         ProductEditMode.Edit,
@@ -3678,6 +3970,15 @@ WHERE id = @id;",
                                 throw new InvalidOperationException(
                                     "Supplier wizard rendered the wrong step.");
                             }
+                            if (expectedStep == 1)
+                            {
+                                var columns = RequireNamed<DataGrid>(window, "ColumnMappingGrid").Columns;
+                                FunctionalCompletionSmoke.Require(columns.Count == 6 &&
+                                    columns[1].ActualWidth >= 150 && columns[2].ActualWidth >= 150 &&
+                                    columns[3].ActualWidth >= 100 && columns[5].ActualWidth >= 120 &&
+                                    columns[0].ActualWidth >= 70 && columns[4].ActualWidth >= 92,
+                                    "Supplier mapping hides the checkbox, source, role, ignore option, confidence or sample.");
+                            }
                             VerifyAutomationElements(
                                 window,
                                 "SupplierImport.StepIndicator",
@@ -3685,6 +3986,25 @@ WHERE id = @id;",
                                 "SupplierImport.Cancel");
                         }).ConfigureAwait(true);
                 }
+
+                var ambiguousPath = Path.Combine(outputDirectory, "supplier-ambiguous.xlsx");
+                using (var workbook = new ClosedXML.Excel.XLWorkbook(fixturePath))
+                {
+                    workbook.Worksheet(1).Cell(1, 3).Value = "Precio anterior";
+                    workbook.SaveAs(ambiguousPath);
+                }
+                var ambiguous = await CreateSupplierDialogAtStepAsync(ambiguousPath, 1).ConfigureAwait(true);
+                await CaptureDialogAsync(ambiguous, Path.Combine(outputDirectory, "supplier-ignore.png"),
+                    verifyRendered: window =>
+                    {
+                        var vm = (SupplierExcelImportViewModel)window.DataContext;
+                        var grid = RequireNamed<DataGrid>(window, "ColumnMappingGrid");
+                        var ignore = FindVisualDescendants<CheckBox>(grid)
+                            .Single(box => box.Name == "IgnoreColumn" && box.IsVisible);
+                        FunctionalCompletionSmoke.Require(ignore.IsEnabled && ignore.IsChecked == false &&
+                            ignore.Command == vm.ToggleIgnoreCommand && ignore.CommandParameter == vm.Columns[2] &&
+                            !vm.NextCommand.CanExecute(null), "Ignore must be actionable before choosing a role.");
+                    }).ConfigureAwait(true);
             }
 
             private static async Task<SupplierExcelImportDialog>
@@ -3795,6 +4115,10 @@ WHERE id = @id;",
                                 "Refund.CashAmount",
                                 "Refund.Confirm",
                                 "Refund.Cancel");
+                            var lines = FindVisualDescendants<DataGrid>(window)
+                                .Single(grid => AutomationProperties.GetAutomationId(grid) == "Refund.Lines");
+                            FunctionalCompletionSmoke.Require(lines.Columns[1].ActualWidth >= 200,
+                                "Refund product names are clipped.");
                             VerifyInitialFocusContract(
                                 window,
                                 RequireNamed<TextBox>(window, "BarcodeScanBox"),
@@ -3923,6 +4247,13 @@ WHERE id = @id;",
                         await Task.Delay(idleDelayMs).ConfigureAwait(true);
                     verifyRendered?.Invoke(dialog);
                     SaveVisual(dialog.Content as FrameworkElement, outputPath);
+                    if (dialog is SettingsHubDialog hub)
+                    {
+                        var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(hub),
+                            Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                        hub.RaiseEvent(escape);
+                        FunctionalCompletionSmoke.Require(escape.Handled && !hub.IsVisible, "settings Escape did not close");
+                    }
                 }
                 finally
                 {
@@ -3941,6 +4272,17 @@ WHERE id = @id;",
                 if (element is Control control)
                     control.Background = Brushes.White;
 
+                // A smaller runner work area can clip the rightmost keys when the
+                // payment view grows back. Fit the full QA viewport in the host,
+                // retaining exact DIP sizes and checking input through both trees.
+                FrameworkElement hosted = element;
+                if (element is PaymentView)
+                {
+                    var surface = new Grid { Width = viewport.Width, Height = viewport.Height };
+                    surface.Children.Add(element);
+                    hosted = new Viewbox { Child = surface, StretchDirection = StretchDirection.DownOnly };
+                }
+
                 var host = new Window
                 {
                     Owner = this,
@@ -3949,7 +4291,7 @@ WHERE id = @id;",
                     ShowInTaskbar = false,
                     Width = viewport.Width,
                     Height = viewport.Height,
-                    Content = element
+                    Content = hosted
                 };
                 var rendered = new TaskCompletionSource<bool>();
                 EventHandler renderedHandler = null;

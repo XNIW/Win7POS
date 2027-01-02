@@ -7,6 +7,31 @@ namespace Win7POS.Core.Tests.Data;
 public sealed class PosDatabaseAuthorityTests
 {
     [TestMethod]
+    public void QaRelease_WaitsForReadablePublicationAndReturnsExactContents()
+    {
+        using var files = new Files();
+        var release = files.Path("holder-release.flag");
+        Assert.IsFalse(PosDatabaseAuthorityQaProbe.TryReadRelease(release, out _));
+        var nonce = Guid.NewGuid().ToString("N");
+        using (var writer = new FileStream(release, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        {
+            writer.Write(System.Text.Encoding.UTF8.GetBytes(nonce));
+            writer.Flush(true);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.IsTrue(File.Exists(release));
+                Assert.IsFalse(PosDatabaseAuthorityQaProbe.TryReadRelease(release, out var pending));
+                Assert.IsNull(pending);
+            }
+        }
+        Assert.IsTrue(PosDatabaseAuthorityQaProbe.TryReadRelease(release, out var published));
+        Assert.AreEqual(nonce, published);
+        File.WriteAllText(release, "invalid");
+        Assert.IsTrue(PosDatabaseAuthorityQaProbe.TryReadRelease(release, out var wrong));
+        Assert.AreEqual("invalid", wrong);
+    }
+
+    [TestMethod]
     public void LockContention_AdmitsOnlyWin32SharingOrLockViolation()
     {
         Assert.IsTrue(PosDatabaseAuthorityLease.IsLockContention(new IOException("synthetic sharing", unchecked((int)0x80070020))));

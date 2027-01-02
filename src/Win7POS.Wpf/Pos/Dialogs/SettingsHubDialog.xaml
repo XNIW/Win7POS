@@ -7,7 +7,7 @@
         ShowHeader="False"
         UseModalOverlay="True"
         DialogCornerRadius="16"
-        DialogBackground="#F1EDF7"
+        DialogBackground="#F8F5FA"
         DialogBorderBrush="#D9CEE8"
         WindowStartupLocation="Manual"
         SizeToContent="Manual"
@@ -15,148 +15,168 @@
         Height="620"
         ResizeMode="NoResize"
         ShowInTaskbar="False">
-    <Grid Margin="0" Background="#F1EDF7">
+    <Grid Margin="0" Background="#F8F5FA">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Margin="0,0,0,16">
+        <StackPanel Grid.Row="0" Margin="4,0,4,6">
             <TextBlock Text="{loc:Loc shell.settings}" Style="{StaticResource DialogTitleStyle}"/>
             <TextBlock Text="{loc:Loc settings.hubIntro}" Style="{StaticResource MutedTextStyle}"/>
         </StackPanel>
 
-        <ScrollViewer Grid.Row="1"
+        <ScrollViewer Grid.Row="1" x:Name="SettingsScroll" Focusable="False"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       CanContentScroll="False">
-            <StackPanel>
+            <StackPanel x:Name="Cards" SizeChanged="OnCardsSizeChanged">
                 <TextBlock Text="{loc:Loc settings.groupStore}" Style="{StaticResource SettingsSectionHeaderTextStyle}"/>
                 <UniformGrid x:Name="StoreSettingsGrid" Columns="2">
-                    <Button x:Name="ShopDataButton" Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnShopDataClick">
+                    <Button x:Name="ShopDataButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc shell.officialShopData}" Click="OnShopDataClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconShop}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc shell.officialShopData}" FontWeight="SemiBold"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconShop}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc shell.officialShopData}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
                                 <TextBlock Text="{loc:Loc settings.cardShopHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
 
-                    <Button x:Name="PrinterSettingsButton" Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnPrinterSettingsClick">
+                    <Button x:Name="PrinterSettingsButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc shell.printerSettings}" AutomationProperties.HelpText="{Binding Text, ElementName=PrinterSettingsDetail}" Click="OnPrinterSettingsClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconPrinter}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc shell.printerSettings}" FontWeight="SemiBold"/>
-                                <TextBlock Text="{loc:Loc settings.cardPrinterHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconPrinter}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc shell.printerSettings}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="PrinterSettingsDetail" Text="{loc:Loc hardware.unknownNeedsTest}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
 
-                    <Button x:Name="OnlineAccessButton" Visibility="Collapsed" Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnOnlineAccessClick">
+                    <Button x:Name="OnlineAccessButton" Visibility="Collapsed" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc access.login.retryOnline}" Click="OnOnlineAccessClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconSync}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc access.login.retryOnline}" FontWeight="SemiBold"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconSync}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc access.login.retryOnline}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
                                 <TextBlock Text="{loc:Loc settings.cardOnlineAccessHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
                 </UniformGrid>
 
                 <TextBlock Text="{loc:Loc settings.groupWorkstation}" Style="{StaticResource SettingsSectionHeaderTextStyle}"/>
                 <UniformGrid x:Name="WorkstationSettingsGrid" Columns="2">
-                    <Button x:Name="CustomerDisplayButton" Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnCustomerDisplayClick">
+                    <Button x:Name="CustomerDisplayButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc customerDisplay.settings.title}" Click="OnCustomerDisplayClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconMonitor}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc customerDisplay.settings.title}" FontWeight="SemiBold"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconMonitor}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc customerDisplay.settings.title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
                                 <TextBlock Text="{loc:Loc customerDisplay.settings.cardHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
 
-                    <Button Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnLanguageClick">
+                    <Button x:Name="LanguageButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc settings.language}" AutomationProperties.HelpText="{Binding Text, ElementName=LanguageDetail}" ToolTip="{loc:Loc settings.cardLanguageHelp}" Click="OnLanguageClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconLanguage}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc settings.language}" FontWeight="SemiBold"/>
-                                <TextBlock Text="{loc:Loc settings.cardLanguageHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconLanguage}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc settings.language}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="LanguageDetail" Text="{loc:Loc settings.currentLanguage}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
 
-                    <Button x:Name="CartViewButton" Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnCartViewClick">
+                    <Button x:Name="CartViewButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc settings.cartView.title}" AutomationProperties.HelpText="{Binding Text, ElementName=CartViewDetail}" Click="OnCartViewClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconRegister}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc settings.cartView.title}" FontWeight="SemiBold"/>
-                                <TextBlock Text="{loc:Loc settings.cartView.cardHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconRegister}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc settings.cartView.title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CartViewDetail" Text="{loc:Loc settings.cartView.rows}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
                 </UniformGrid>
 
                 <TextBlock Text="{loc:Loc settings.groupAdministration}" Style="{StaticResource SettingsSectionHeaderTextStyle}"/>
                 <UniformGrid x:Name="AdministrationSettingsGrid" Columns="2">
-                    <Button Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnDatabaseMaintenanceClick">
+                    <Button x:Name="DatabaseMaintenanceButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc operations.dbMaintenance}" Click="OnDatabaseMaintenanceClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconDatabase}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc operations.dbMaintenance}" FontWeight="SemiBold"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconDatabase}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc operations.dbMaintenance}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
                                 <TextBlock Text="{loc:Loc settings.cardDatabaseHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
 
-                    <Button x:Name="UsersRolesButton" Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnUsersRolesClick">
+                    <Button x:Name="UsersRolesButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc shell.usersRoles}" Click="OnUsersRolesClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconUsers}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc shell.usersRoles}" FontWeight="SemiBold"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconUsers}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc shell.usersRoles}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
                                 <TextBlock Text="{loc:Loc settings.cardUsersHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
 
                     <Button x:Name="SyncCenterButton" Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnSyncCenterClick" AutomationProperties.Name="{loc:Loc sync.center.open}">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconSync}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc sync.center.title}" FontWeight="SemiBold"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconSync}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc sync.center.title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
                                 <TextBlock Text="{loc:Loc settings.cardSyncCenterHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
 
-                    <Button Style="{StaticResource CompactSettingsCardButtonStyle}" Click="OnAboutClick">
+                    <Button x:Name="AboutButton" Style="{StaticResource CompactSettingsCardButtonStyle}" AutomationProperties.Name="{loc:Loc shell.aboutSupport}" Click="OnAboutClick">
                         <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
-                            <Path Grid.Column="0" Data="{StaticResource IconHelp}" Style="{StaticResource ButtonIconPathStyle}" Width="22" Height="22"/>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Loc shell.aboutSupport}" FontWeight="SemiBold"/>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                            <Border Background="#F1EBF8" Height="34" CornerRadius="9" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconHelp}" Style="{StaticResource ButtonIconPathStyle}" Fill="{StaticResource PrimaryBrush}" Width="20" Height="20"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,2,0">
+                                <TextBlock Text="{loc:Loc shell.aboutSupport}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
                                 <TextBlock Text="{loc:Loc settings.cardAboutHelp}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                             </StackPanel>
-                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16"/>
+                            <Path Grid.Column="2" Data="{StaticResource IconGo}" Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Fill="{StaticResource PrimaryLightBrush}"/>
                         </Grid>
                     </Button>
                 </UniformGrid>
@@ -164,7 +184,7 @@
         </ScrollViewer>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="{StaticResource DialogFooterMargin}">
-            <Button Style="{StaticResource DialogCancelButtonStyle}"
+            <Button x:Name="CloseButton" AutomationProperties.Name="{loc:Loc common.close}" Style="{StaticResource DialogCancelButtonStyle}"
                     IsCancel="True"
                     Click="OnCloseClick">
                 <StackPanel Style="{StaticResource IconButtonContent}">

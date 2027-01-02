@@ -35,6 +35,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 using (var dialogVm = new PrinterSettingsViewModel())
                 {
                     await VerifyQueueFeedbackAsync(dialogVm);
+                    await VerifyPrinterLoadingAsync();
                     dialogVm.LoadScannerSettings(model.Scanner);
                     long productsBefore, salesBefore;
                     using (var conn = factory.Open()) { productsBefore = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM products"); salesBefore = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM sales"); }
@@ -97,6 +98,67 @@ namespace Win7POS.Wpf.UiSmokeHarness
             }
             finally { await repository.SaveAsync(prior, "qa_fixture", () => { }); }
         }
+        internal static async Task VerifyPrinterLoadingAsync()
+        {
+            var queue = new InstalledPrinterInfo { Name = "QA_A", IsAvailable = true,
+                IsInventoryFresh = true, OutputKind = PrinterOutputKind.Physical };
+            IReadOnlyList<InstalledPrinterInfo> list = new[] { queue };
+            var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var active = true;
+            using var vm = new PrinterSettingsViewModel { ReceiptEnabled = true, PrinterName = queue.Name };
+            vm.ConfigureLoading(async wide =>
+            {
+                if (wide) await waiting.Task;
+                return wide ? "42" : "32";
+            }, () => active);
+            vm.RefreshPrintersRequested += () => vm.LoadInventoryAsync(async () =>
+            {
+                await waiting.Task;
+                return (list, true);
+            });
+            vm.BeginLoading();
+            var firstPreview = vm.ActivePreview;
+            Require(!vm.ActiveRefreshOperation.IsCompleted && vm.CancelCommand.CanExecute(null) &&
+                !vm.ConfirmCommand.CanExecute(null) && !vm.CanTestPrint && !vm.CanTestCashDrawer,
+                "discovery blocked close or allowed an unverified operation");
+            vm.PrinterName = "QA_B";
+            vm.ReceiptProfile = ReceiptProfile.Thermal58mm32col;
+            await vm.ActivePreview;
+            waiting.SetResult(true);
+            await Task.WhenAll(firstPreview, vm.ActiveRefreshOperation);
+            Require(vm.TestReceiptPreview == "32" && vm.InstalledPrinters.Count == 0 &&
+                vm.PrinterName == "QA_B" && !vm.CanTestPrint, "old queue or profile published");
+            vm.RefreshPrintersCommand.Execute(null);
+            await vm.ActiveRefreshOperation;
+            Require(vm.PrinterName == "QA_B" && !vm.CanTestPrint, "discovery replaced missing selection");
+            vm.PrinterName = "QA_A";
+            await vm.ActivePreview;
+            Require(vm.CanTestPrint && vm.ConfirmCommand.CanExecute(null), "valid queue not usable");
+            queue.IsOffline = true;
+            Require(!vm.CanTestPrint && !vm.ConfirmCommand.CanExecute(null) &&
+                vm.SelectedPrinterSummary.Contains(PosLocalization.T("printer.offlineStatusLabel")), "offline not distinct");
+            queue.IsOffline = false;
+            vm.ReplaceInstalledPrinters(Array.Empty<InstalledPrinterInfo>());
+            Require(vm.SelectedPrinterSummary == PosLocalization.T("printer.emptyQueues"), "empty not distinct");
+            vm.ReplaceInstalledPrinters(list, false);
+            Require(!vm.CanTestPrint && vm.SelectedPrinterSummary == PosLocalization.T("printer.staleQueues"), "cache trusted");
+            var late = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = vm.LoadInventoryAsync(async () => { await late.Task; return (list, true); });
+            active = false;
+            late.SetResult(true);
+            await pending;
+            active = true;
+            Require(!vm.CanTestPrint, "late discovery changed operator context");
+            using var failed = new PrinterSettingsViewModel { PrinterName = queue.Name, ReceiptEnabled = true };
+            failed.ConfigureLoading(_ => Task.FromException<string>(new InvalidOperationException("synthetic")), () => true);
+            failed.BeginLoading();
+            await failed.ActivePreview;
+            failed.ReplaceInstalledPrinters(list);
+            Require(!failed.CanTestPrint && failed.CancelCommand.CanExecute(null), "failed preview allowed test");
+            failed.Dispose();
+            Require(!failed.IsCurrent && !failed.CanTestPrint, "disposed dialog still live");
+        }
+
         private static async Task VerifyQueueFeedbackAsync(PrinterSettingsViewModel vm)
         {
             var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -172,11 +234,77 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 await allowed;
                 Require(printer.PrintCalls == 1 && printer.DrawerCalls == 0, "authorized hardware test lost its single effect");
                 await VerifyQueueFailuresAsync(service, receiptSettings, printer);
+                var delayed = new TaskCompletionSource<IReadOnlyList<InstalledPrinterInfo>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                discoveryField.SetValue(service, delayed.Task);
+                try
+                {
+                    var timeout = await service.GetPrinterInventoryAsync();
+                    Require(!timeout.Fresh && timeout.Queues.Any() && timeout.Queues.All(q => !q.IsInventoryFresh),
+                        "inventory timeout returned an actionable queue");
+                }
+                finally { delayed.TrySetResult(inventory); }
+                await VerifyDrawerChangesAsync(service, printer, discoveryField);
             }
             finally
             {
                 receiptField.SetValue(service, originalPrinter);
                 setter.Invoke(null, new object[] { originalSafeStart });
+            }
+        }
+
+        private static async Task VerifyDrawerChangesAsync(PosWorkflowService service, FixtureReceiptPrinter printer, FieldInfo discoveryField)
+        {
+            using var pos = new PosViewModel(service, permissionService: new FixturePermissionService());
+            var queue = new InstalledPrinterInfo { Name = "A", DriverName = "QA", IsInventoryFresh = true,
+                IsAvailable = true, OutputKind = PrinterOutputKind.Physical };
+            foreach (bool dispatched in new[] { false, true })
+            foreach (var change in new[] { "preset", "custom", "command", "mode", "disabled", "AB", "ABA", "close", "operator" })
+            {
+                bool current = true;
+                using var vm = new PrinterSettingsViewModel { CashDrawerEnabled = true, PrinterName = "A" };
+                if (change == "ABA") vm.CashDrawerPrinterName = "A";
+                vm.ConfigureLoading(_ => Task.FromResult("sample"), () => current);
+                vm.ReplaceInstalledPrinters(new[] { queue });
+                vm.TestCashDrawerRequested += (name, command) => pos.TestDrawerFromSettingsAsync(vm, name, command);
+                vm.RequestClose += _ => vm.Dispose();
+                var inventory = new TaskCompletionSource<IReadOnlyList<InstalledPrinterInfo>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                discoveryField.SetValue(service, inventory.Task);
+                int initial = printer.DrawerCalls;
+                printer.PauseDrawer = () => { sent.TrySetResult(true); return release.Task; };
+                try
+                {
+                    vm.TestCashDrawerCommand.Execute(null);
+                    Require(!vm.ActiveTestOperation.IsCompleted && vm.CancelCommand.CanExecute(null), "pending drawer not cancellable");
+                    if (dispatched)
+                    {
+                        inventory.SetResult(new[] { queue });
+                        Require(await Task.WhenAny(sent.Task, vm.ActiveTestOperation) == sent.Task, "missing intercepted dispatch");
+                    }
+                    switch (change)
+                    {
+                        case "preset": vm.DrawerPreset = CashDrawerPreset.EscposPin5; break;
+                        case "custom": vm.DrawerPreset = CashDrawerPreset.Custom; break;
+                        case "command": vm.CashDrawerCommand = "27,112,1,25,250"; break;
+                        case "mode": vm.CashDrawerMode = "disabled"; break;
+                        case "disabled": vm.CashDrawerEnabled = false; break;
+                        case "AB": vm.PrinterName = "B"; break;
+                        case "ABA": vm.CashDrawerPrinterName = "B"; vm.CashDrawerPrinterName = "A"; break;
+                        case "close": vm.CancelCommand.Execute(null); break;
+                        case "operator": current = false; break;
+                    }
+                }
+                finally
+                {
+                    inventory.TrySetResult(new[] { queue });
+                    release.TrySetResult(true);
+                    await vm.ActiveTestOperation;
+                    printer.PauseDrawer = null;
+                }
+                Require(printer.DrawerCalls == initial + (dispatched ? 1 : 0) &&
+                    !vm.ConfirmDrawerTestCommand.CanExecute(null) &&
+                    !vm.DrawerHealth.Contains(PosLocalization.T("hardware.testFailed")), "stale drawer effect " + change);
             }
         }
 
@@ -237,7 +365,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
                 PrintCalls++;
                 return Task.CompletedTask;
             }
-            public Task OpenCashDrawerAsync(ReceiptPrintOptions options) { DrawerCalls++; return Task.CompletedTask; }
+            public Func<Task> PauseDrawer;
+            public Task OpenCashDrawerAsync(ReceiptPrintOptions options) { DrawerCalls++; return PauseDrawer?.Invoke() ?? Task.CompletedTask; }
         }
 
         private static void Require(bool value, string reason) => FunctionalCompletionSmoke.Require(value, reason);
