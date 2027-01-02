@@ -28,8 +28,8 @@
 
         <TextBlock Grid.Row="0" Text="{loc:Loc printer.title}" Style="{StaticResource DialogTitleStyle}"/>
 
-        <ScrollViewer x:Name="PrinterViewport" Grid.Row="1" Focusable="False"
-                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="PrinterViewport" Grid.Row="1" Focusable="False" SizeChanged="OnPrinterViewportSizeChanged"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
         <Border MinWidth="748" MinHeight="340"
                 Width="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
                 Height="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"

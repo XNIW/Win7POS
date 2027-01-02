@@ -164,6 +164,7 @@ namespace Win7POS.Wpf.UiSmokeHarness
                             var report = (DailyReportViewModel)reportView.DataContext;
                             report.SelectedTabIndex = 1; report.HistoryFromText = "2000-01-01"; report.HistoryToText = "2000-01-02";
                             await WaitCatalogRetryUiAsync(() => !report.IsBusy, deadline.Token);
+                            CaptureShellForReview(shell, "daily");
                             check("historical_origin_without_native_time_policy", report.ReportOriginIndex == 2);
                             for (var close = 0; close < 3; close++)
                             {
@@ -342,6 +343,13 @@ namespace Win7POS.Wpf.UiSmokeHarness
             check("report_escape_preserves_cart_and_scanner_focus_" + phase,
                 selected==0&&sameModel&&sameCart&&focused&&sameInitialization);
         }
+        private static void CaptureShellForReview(MainWindow shell, string state)
+        {
+            if (Environment.GetEnvironmentVariable("WIN7POS_QA_CAPTURE_SHELL") != "1") return;
+            Program.HarnessWindow.SaveVisual((FrameworkElement)shell.Content,
+                Path.Combine(AppPaths.DataDirectory, "authenticated-shell-" + state + ".png"));
+        }
+
         private static async Task VerifyShellPaymentAsync(MainWindow shell, SqliteConnectionFactory factory,
             CatalogRetryUiCheck check, CancellationToken token, string stockBarcode="LOOP-REMOTE", string phase="cash")
         {
@@ -358,6 +366,8 @@ namespace Win7POS.Wpf.UiSmokeHarness
             }
             var fiscalBefore = await workflow.GetFiscalBoletaNumberAsync();
             check("ready_cart_allows_payment_command_"+phase, total > 0 && quantity > 0 && pos.PayCommand.CanExecute(null));
+            if (phase == "card") CaptureShellForReview(shell, "cart");
+            var timer = Stopwatch.StartNew();
             pos.PayCommand.Execute(null);
             var paymentView = (PaymentView)shell.FindName("PaymentViewControl");
             await WaitCatalogRetryUiAsync(() => paymentView.IsVisible && paymentView.DataContext is PaymentViewModel &&
@@ -368,6 +378,18 @@ namespace Win7POS.Wpf.UiSmokeHarness
             payment.SetExactTotalCommand.Execute(null);
             check("ready_payment_uses_real_main_surface_"+phase, payment.IsValid && payment.ConfirmCommand.CanExecute(null) &&
                 payment.CashAmountMinor == total && payment.CardAmountMinor == 0 && shell.IsVisible);
+            if (phase == "card" && Environment.GetEnvironmentVariable("WIN7POS_QA_CAPTURE_SHELL") == "1")
+            {
+                File.WriteAllText(Path.Combine(AppPaths.DataDirectory, "checkout-action.private.txt"),
+                    $"pid={Process.GetCurrentProcess().Id} hwnd={new System.Windows.Interop.WindowInteropHelper(shell).Handle} " +
+                    $"language={PosLocalization.Current.CurrentLanguage} exactMs={timer.Elapsed.TotalMilliseconds:F2}");
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                CaptureShellForReview(shell, "payment");
+                payment.CashReceived = "0";
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                CaptureShellForReview(shell, "missing");
+                payment.SetExactTotalCommand.Execute(null);
+            }
             var saleCode = payment.SaleCode;
             var cash = total;
             if (phase == "card" || phase == "mixed")

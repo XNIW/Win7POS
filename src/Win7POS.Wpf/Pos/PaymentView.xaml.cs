@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Win7POS.Wpf.Pos.Dialogs;
@@ -14,6 +15,19 @@ namespace Win7POS.Wpf.Pos
         }
 
         private PaymentViewModel ViewModel => DataContext as PaymentViewModel;
+
+        private void OnPaymentSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // Recover outer whitespace before scrolling. Decide from the host, independent of
+            // the previous viewport, so two automatic bars cannot keep each other visible.
+            double spareX = e.NewSize.Width - PaymentSurface.MinWidth;
+            double spareY = e.NewSize.Height - PaymentSurface.MinHeight;
+            double x = Math.Max(0, Math.Min(12, spareX / 2));
+            double y = Math.Max(0, Math.Min(12, spareY / 2));
+            PaymentViewport.Margin = new Thickness(x, y, x, y);
+            var bars = spareX >= 0 && spareY >= 0 ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            PaymentViewport.HorizontalScrollBarVisibility = PaymentViewport.VerticalScrollBarVisibility = bars;
+        }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {

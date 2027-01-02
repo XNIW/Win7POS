@@ -3023,8 +3023,48 @@ WHERE id = @id;",
                 }
             }
 
+            private static void VerifyCompactCheckout()
+            {
+                var view = new PosView { DataContext = new PosLayoutPreviewDataContext(populated: true) };
+                var amount = (TextBlock)view.FindName("CheckoutAmount");
+                var total = (Grid)view.FindName("FooterTotalPanel");
+                var summary = (FrameworkElement)view.FindName("FooterItemsSummary");
+                var pay = (Button)view.FindName("FooterPayButton");
+                var tools = (ScrollViewer)view.FindName("PosToolActionsPanel");
+                var list = (ListBox)view.FindName("CartListBox");
+                foreach (var size in new[] { new Size(800, 500), new Size(1366, 668), new Size(800, 500) })
+                {
+                    view.Width = size.Width;
+                    view.Height = size.Height;
+                    view.Measure(size);
+                    view.Arrange(new Rect(size));
+                    view.UpdateLayout();
+                    FunctionalCompletionSmoke.Require(amount.Text == "13.457" && IsRenderedWithin(amount, total) &&
+                        total.TranslatePoint(new Point(), view).X >= summary.TranslatePoint(new Point(summary.ActualWidth, 0), view).X &&
+                        total.TranslatePoint(new Point(total.ActualWidth, 0), view).X <= pay.TranslatePoint(new Point(), view).X &&
+                        IsRenderedWithin(pay, view) && pay.ActualHeight >= 48 && pay.ActualWidth >= 240,
+                        "checkout amount and pay button must remain separate after resize");
+                    FunctionalCompletionSmoke.Require(tools.ScrollableHeight == 0 ||
+                        tools.ComputedVerticalScrollBarVisibility == Visibility.Visible, "checkout tools clipped");
+                }
+                view.DataContext = new CartPerformanceDataContext(CartViewMode.Rows, 16);
+                view.UpdateLayout();
+                var viewport = FindVisualDescendants<ScrollContentPresenter>(list).First();
+                var remove = FindVisualDescendants<Button>(list).First(b => b.Content as string == "X");
+                FunctionalCompletionSmoke.Require(IsRenderedWithin(remove, viewport) && remove.ActualWidth >= 36,
+                    "remove action covered by cart scrollbar");
+                view.DataContext = new CartPerformanceDataContext(CartViewMode.Grid, 4);
+                view.UpdateLayout();
+                var grid = (ListBox)view.FindName("CartGridListBox");
+                var name = FindVisualDescendants<TextBlock>(grid).First(b => b.Text.StartsWith("Performance product", StringComparison.Ordinal));
+                FunctionalCompletionSmoke.Require(name.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    name.MaxHeight >= 2 * name.LineHeight && Equals(name.ToolTip, name.Text),
+                    "long product names need two full lines and an unabridged tooltip");
+            }
+
             private static void VerifyPaymentSurface(PaymentView view, PaymentViewModel vm)
             {
+                VerifyCompactCheckout();
                 var status = FindVisualDescendants<TextBlock>(view).Single(x =>
                     AutomationProperties.GetAutomationId(x) == "Payment.BalanceStatus");
                 var confirm = FindVisualDescendants<Button>(view).Single(x => x.Command == vm.ConfirmCommand);
@@ -3040,13 +3080,16 @@ WHERE id = @id;",
                 var size = new Size(view.Width, view.Height);
                 try
                 {
-                    foreach (var viewport in new[] { new Size(1024, 660), new Size(800, 560), size })
+                    foreach (var viewport in new[] { new Size(1024, 660), new Size(800, 560), new Size(799, 559), size })
                     {
                         view.Width = viewport.Width;
                         view.Height = viewport.Height;
                         view.UpdateLayout();
                         FunctionalCompletionSmoke.Require(view.ActualWidth == viewport.Width && view.ActualHeight == viewport.Height,
                             "payment viewport not applied");
+                        var scroll = (ScrollViewer)view.FindName("PaymentViewport");
+                        FunctionalCompletionSmoke.Require(scroll.ScrollableWidth == 0 && scroll.ScrollableHeight == 0 &&
+                            IsRenderedWithin(confirm, view), "payment footer obscured by redundant scrollbars");
                         var quick = FindVisualDescendants<Button>(view).Where(b => b.Command == vm.SetRoundedTotalCommand ||
                             b.Command == vm.SetExactTotalCommand || b.Command == vm.PayAllCardCommand).ToArray();
                         FunctionalCompletionSmoke.Require(quick.Length == 3 && quick.All(b =>
@@ -3172,6 +3215,13 @@ WHERE id = @id;",
                                 var footer = FindVisualDescendants<Button>(body).Single(b => b.IsCancel);
                                 var area = printer.PrinterViewport;
                                 var frame = (FrameworkElement)area.Content;
+                                var overflow = area.ActualWidth < frame.MinWidth || area.ActualHeight < frame.MinHeight;
+                                FunctionalCompletionSmoke.Require(overflow
+                                    ? area.ComputedHorizontalScrollBarVisibility == Visibility.Visible ||
+                                      area.ComputedVerticalScrollBarVisibility == Visibility.Visible
+                                    : area.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled &&
+                                      area.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled,
+                                    "printer settings scrollbars must follow the available space");
                                 FunctionalCompletionSmoke.Require(!double.IsNaN(frame.Width) && !double.IsNaN(frame.Height) &&
                                     Math.Abs(frame.Width - area.ViewportWidth) < 1 && Math.Abs(frame.Height - area.ViewportHeight) < 1,
                                     "printer frame detached from its viewport");

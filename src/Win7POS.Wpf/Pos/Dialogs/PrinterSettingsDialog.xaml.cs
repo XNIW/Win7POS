@@ -27,6 +27,16 @@ namespace Win7POS.Wpf.Pos.Dialogs
             ScannerTestInput.LostKeyboardFocus += (sender, args) => _scannerComposing = false;
         }
 
+        private void OnPrinterViewportSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // Avoid measuring the whole form without constraints when it already fits.
+            var viewport = (ScrollViewer)sender;
+            var form = (FrameworkElement)viewport.Content;
+            var bars = e.NewSize.Width >= form.MinWidth && e.NewSize.Height >= form.MinHeight
+                ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            viewport.HorizontalScrollBarVisibility = viewport.VerticalScrollBarVisibility = bars;
+        }
+
         private void OnFocusScannerTest()
         {
             ScannerTestInput.Clear();
