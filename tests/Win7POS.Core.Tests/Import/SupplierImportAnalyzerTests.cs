@@ -8,6 +8,67 @@ namespace Win7POS.Core.Tests.Import;
 public sealed class SupplierImportAnalyzerTests
 {
     [TestMethod]
+    [DataRow("Precio", "retailPrice")]
+    [DataRow("Precio anterior", "oldRetailPrice")]
+    [DataRow("Precio anterior CLP", "oldPurchasePrice")]
+    public void SpanishPrice_NoCurrentCostWithoutAnExplicitRole(string header, string role)
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", header, "Cantidad" },
+            new[] { "000123", "Tazza", "1800", "2" });
+        var existing = ExistingCup();
+        existing[0].PurchasePrice = 1200;
+        var blocked = SupplierImportAnalyzer.Analyze(table, existing);
+        Assert.AreEqual("ambiguous", blocked.Columns[2].HeaderSource);
+        Assert.AreEqual(0, blocked.EditableRows.Count);
+        Assert.AreEqual(0, blocked.UpdatedProducts.Count);
+        StringAssert.EndsWith(blocked.Errors.Single().Message, "|3");
+        var resolved = SupplierImportAnalyzer.Analyze(table, existing, new Dictionary<int, string> { [2] = role });
+        var row = resolved.UpdatedProducts.Single().Updated;
+        Assert.AreEqual("1200", row.PurchasePrice);
+        Assert.AreEqual(role == AndroidImportKeys.RetailPrice ? "1800" : "2000", row.RetailPrice);
+        Assert.AreEqual("6.5", row.Quantity);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void SpanishPrice_PreviousPriceIsNotAnImplicitPurchase(bool includeCost)
+    {
+        var headers = new List<string> { "Barcode", "Name", "Precio anterior", "Precio venta", "Cantidad" };
+        var values = new List<string> { "000123", "Tazza", "1800", "2300", "2" };
+        if (includeCost) { headers.Add("Costo"); values.Add("1200"); }
+        var table = SupplierTable(headers.ToArray(), values.ToArray());
+        var existing = ExistingCup();
+        existing[0].PurchasePrice = 1200;
+        var blocked = SupplierImportAnalyzer.Analyze(table, existing, new Dictionary<int, string> { [2] = "" });
+        Assert.AreEqual(0, blocked.UpdatedProducts.Count);
+        StringAssert.StartsWith(blocked.Errors.Single().Message, "supplier_import_ambiguous_role|");
+        var resolved = SupplierImportAnalyzer.Analyze(table, existing,
+            new Dictionary<int, string> { [2] = SupplierImportAnalyzer.IgnoreColumnOverride });
+        var row = resolved.UpdatedProducts.Single().Updated;
+        Assert.AreEqual("1200", row.PurchasePrice);
+        Assert.AreEqual("2300", row.RetailPrice);
+    }
+
+    [TestMethod]
+    public void SpanishPrice_ReversedColumnsKeepBilingualCostAndSaleIndependent()
+    {
+        var table = SupplierTable(new[] { "Barcode", "Name", "Costo / 进价", "Precio venta", "Precio anterior", "Cantidad" },
+            new[] { "000123", "Tazza", "1300", "2300", "1800", "2" });
+        var existing = ExistingCup();
+        existing[0].PurchasePrice = 1200;
+        var blocked = SupplierImportAnalyzer.Analyze(table, existing);
+        StringAssert.EndsWith(blocked.Errors.Single().Message, "|5");
+        Assert.AreEqual(0, blocked.EditableRows.Count);
+        var resolved = SupplierImportAnalyzer.Analyze(table, existing,
+            new Dictionary<int, string> { [4] = SupplierImportAnalyzer.IgnoreColumnOverride });
+        var row = resolved.UpdatedProducts.Single().Updated;
+        Assert.AreEqual("1300", row.PurchasePrice);
+        Assert.AreEqual("2300", row.RetailPrice);
+        Assert.AreEqual("6.5", row.Quantity);
+    }
+
+    [TestMethod]
     [DataRow("Cantidad", "6.5")]
     [DataRow("Stock", "2")]
     [DataRow("Cantidad contada", "2")]

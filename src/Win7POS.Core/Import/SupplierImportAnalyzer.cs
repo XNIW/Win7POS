@@ -246,7 +246,7 @@ namespace Win7POS.Core.Import
 
             foreach (var column in columns.Where(c => c.HeaderSource == "ambiguous"))
             {
-                var roles = ExactHeaders[HeaderLabel(column.OriginalHeader)];
+                var roles = AmbiguousPriceRoles(HeaderLabel(column.OriginalHeader));
                 result.Errors.Add(new SupplierImportError("supplier_import_ambiguous_role|" +
                     string.Join(" / ", roles) + "|" + (column.ColumnIndex + 1).ToString(CultureInfo.InvariantCulture),
                     result.HeaderRowNumber, string.Empty));
@@ -974,6 +974,17 @@ namespace Win7POS.Core.Import
             return label;
         }
 
+        // A bare Spanish price does not identify a side of the transaction.
+        // Match only the full label: "precio" also occurs in qualified headers.
+        private static string[] AmbiguousPriceRoles(string label)
+        {
+            if (label == "precio") return new[] { AndroidImportKeys.PurchasePrice, AndroidImportKeys.RetailPrice };
+            if (label == "precioanterior" || label == "precioanteriorclp")
+                return new[] { AndroidImportKeys.OldPurchasePrice, AndroidImportKeys.OldRetailPrice };
+            return ExactHeaders.TryGetValue(label, out var roles) && roles.Length > 1 &&
+                roles.Contains(AndroidImportKeys.PurchasePrice) ? roles : null;
+        }
+
         private static bool HeaderMatchesAlias(string normalizedLabel, string key)
         {
             return ExactHeaders.TryGetValue(normalizedLabel, out var keys) &&
@@ -1042,8 +1053,7 @@ namespace Win7POS.Core.Import
                 var keys = columns.Select(c => CanonicalHeaderKey(c.OriginalHeader)).ToArray();
                 for (var index = 0; index < labels.Length; index++)
                 {
-                    if (!ExactHeaders.TryGetValue(labels[index], out var roles) || roles.Length < 2 ||
-                        !roles.Contains(AndroidImportKeys.PurchasePrice)) continue;
+                    if (AmbiguousPriceRoles(labels[index]) == null) continue;
                     // A shared price alias must be mapped or explicitly ignored, never guessed by value.
                     keys[index] = string.Empty;
                     columns[index].HeaderSource = "ambiguous";
