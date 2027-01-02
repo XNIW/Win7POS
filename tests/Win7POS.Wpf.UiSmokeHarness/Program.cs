@@ -3975,8 +3975,9 @@ WHERE id = @id;",
                                 var columns = RequireNamed<DataGrid>(window, "ColumnMappingGrid").Columns;
                                 FunctionalCompletionSmoke.Require(columns.Count == 6 &&
                                     columns[1].ActualWidth >= 150 && columns[2].ActualWidth >= 150 &&
-                                    columns[3].ActualWidth >= 100 && columns[5].ActualWidth >= 120,
-                                    "Supplier mapping hides the source, role, ignore option or sample.");
+                                    columns[3].ActualWidth >= 100 && columns[5].ActualWidth >= 120 &&
+                                    columns[0].ActualWidth >= 70 && columns[4].ActualWidth >= 92,
+                                    "Supplier mapping hides the checkbox, source, role, ignore option, confidence or sample.");
                             }
                             VerifyAutomationElements(
                                 window,

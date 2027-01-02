@@ -262,7 +262,7 @@
                           AutomationProperties.AutomationId="SupplierImport.ColumnMappingGrid"
                           AutomationProperties.Name="{loc:Loc supplierExcelImport.stepAnalyzeColumns}">
                     <DataGrid.Columns>
-                        <DataGridCheckBoxColumn Header="{loc:Loc supplierExcelImport.columnEnabled}" Binding="{Binding IsEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="70"/>
+                        <DataGridCheckBoxColumn Header="{loc:Loc supplierExcelImport.columnEnabled}" Binding="{Binding IsEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MinWidth="70" Width="70"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.columnOriginalName}" Binding="{Binding DisplayName}" IsReadOnly="True" MinWidth="152" Width="2*"/>
                         <DataGridTemplateColumn Header="{loc:Loc supplierExcelImport.columnCanonicalKey}" MinWidth="152" Width="2*">
                             <DataGridTemplateColumn.CellTemplate>
@@ -282,7 +282,7 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellEditingTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTemplateColumn Header="{loc:Loc supplierExcelImport.columnHeaderSource}" IsReadOnly="True" Width="104">
+                        <DataGridTemplateColumn Header="{loc:Loc supplierExcelImport.columnHeaderSource}" IsReadOnly="True" MinWidth="104" Width="104">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <Grid>
@@ -304,7 +304,7 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="{loc:Loc supplierExcelImport.columnConfidence}" Binding="{Binding Confidence}" IsReadOnly="True" Width="92"/>
+                        <DataGridTextColumn Header="{loc:Loc supplierExcelImport.columnConfidence}" Binding="{Binding Confidence}" IsReadOnly="True" MinWidth="92" Width="92"/>
                         <DataGridTextColumn Header="{loc:Loc supplierExcelImport.columnSampleValues}" Binding="{Binding SampleValues}" IsReadOnly="True" MinWidth="132" Width="2*"/>
                     </DataGrid.Columns>
                 </DataGrid>
@@ -317,7 +317,7 @@
                     <GroupBox Header="{loc:Loc supplierExcelImport.warnings}" Margin="0,0,6,0">
                         <DataGrid ItemsSource="{Binding Warnings}" AutoGenerateColumns="False" IsReadOnly="True" RowHeight="{x:Static sys:Double.NaN}" MinRowHeight="34">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="{loc:Loc supplierExcelImport.issueRows}" Binding="{Binding RowsDisplay}" Width="60"/>
+                                <DataGridTextColumn Header="{loc:Loc supplierExcelImport.issueRows}" Binding="{Binding RowsDisplay}" MinWidth="60" Width="60"/>
                                 <DataGridTextColumn Header="{loc:Loc supplierExcelImport.issueMessage}" Binding="{Binding Message}" Width="*" MinWidth="200" ElementStyle="{StaticResource IssueMessageStyle}"/>
                             </DataGrid.Columns>
                         </DataGrid>
@@ -325,8 +325,8 @@
                     <GroupBox Grid.Column="1" Header="{loc:Loc supplierExcelImport.errors}" Margin="6,0,0,0">
                         <DataGrid ItemsSource="{Binding Errors}" AutoGenerateColumns="False" IsReadOnly="True" RowHeight="{x:Static sys:Double.NaN}" MinRowHeight="34">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="{loc:Loc supplierExcelImport.issueRows}" Binding="{Binding RowsDisplay}" Width="60"/>
-                                <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldBarcode}" Binding="{Binding Barcode}" Width="90"/>
+                                <DataGridTextColumn Header="{loc:Loc supplierExcelImport.issueRows}" Binding="{Binding RowsDisplay}" MinWidth="60" Width="60"/>
+                                <DataGridTextColumn Header="{loc:Loc supplierExcelImport.fieldBarcode}" Binding="{Binding Barcode}" MinWidth="90" Width="90"/>
                                 <DataGridTextColumn Header="{loc:Loc supplierExcelImport.issueMessage}" Binding="{Binding Message}" Width="*" MinWidth="200" ElementStyle="{StaticResource IssueMessageStyle}"/>
                             </DataGrid.Columns>
                         </DataGrid>
